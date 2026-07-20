@@ -1,0 +1,3265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Backlog Assistant</title>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+      color: #1e293b;
+      overflow: hidden;
+    }
+
+    /* Hide vis.js manipulation toolbar — we control it programmatically */
+    .vis-manipulation { display: none !important; }
+    .vis-tooltip {
+      background: #ffffff !important;
+      border: 1px solid #e2e8f0 !important;
+      color: #1e293b !important;
+      border-radius: 8px !important;
+      font-size: 12px !important;
+      max-width: 300px !important;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.10) !important;
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────── */
+    #header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 16px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      flex-shrink: 0;
+    }
+    #header h1 { font-size: 15px; font-weight: 600; color: #0f172a; }
+    .sep { width: 1px; height: 20px; background: #e2e8f0; }
+
+    .btn {
+      padding: 5px 12px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 0.15s;
+    }
+    .btn-primary  { background: #3b82f6; color: #fff; border-color: #2563eb; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn-secondary { background: #f1f5f9; color: #64748b; border-color: #e2e8f0; }
+    .btn-secondary:hover { color: #1e293b; border-color: #cbd5e1; }
+    .btn-active   { background: #f59e0b; color: #1e293b; border-color: #d97706; }
+    .btn-ghost    { background: transparent; color: #94a3b8; border-color: #e2e8f0; }
+    .btn-ghost:hover { color: #64748b; }
+
+    #issue-count { margin-left: auto; font-size: 12px; color: #94a3b8; }
+
+    /* ── Upload screen ──────────────────────────────────────────────── */
+    #upload-screen {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #drop-zone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 16px;
+      padding: 64px 96px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+      max-width: 480px;
+    }
+    #drop-zone.drag-over { border-color: #3b82f6; background: rgba(59,130,246,0.04); }
+    #drop-zone svg { display: block; margin: 0 auto 16px; color: #94a3b8; }
+    #drop-zone h2 { font-size: 20px; font-weight: 600; margin-bottom: 8px; color: #0f172a; }
+    #drop-zone p  { font-size: 14px; color: #64748b; line-height: 1.6; }
+
+    /* ── Main layout ────────────────────────────────────────────────── */
+    #main { display: none; flex: 1; overflow: hidden; }
+    #main.visible { display: flex; }
+
+    /* ── Graph pane ─────────────────────────────────────────────────── */
+    #graph-wrap { flex: 1; position: relative; overflow: hidden; }
+    #graph { width: 100%; height: 100%; }
+
+    #legend {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      background: rgba(255,255,255,0.95);
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 11px;
+      pointer-events: none;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+    }
+    .lg-title { color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; font-size: 9px; font-weight: 600; margin-bottom: 5px; }
+    .lg-title + .lg-title { margin-top: 8px; }
+    .li { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: #64748b; }
+    .li-dot  { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+    .li-line { width: 22px; height: 0; border-top: 2px solid currentColor; flex-shrink: 0; }
+    .li-area { width: 22px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+
+    #add-dep-hint {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #f59e0b;
+      color: #1e293b;
+      padding: 6px 16px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+      pointer-events: none;
+      box-shadow: 0 4px 16px rgba(245,158,11,0.30);
+      white-space: nowrap;
+    }
+
+    /* ── Sidebar ────────────────────────────────────────────────────── */
+    #sidebar {
+      width: 300px;
+      flex-shrink: 0;
+      background: #f8fafc;
+      border-left: 1px solid #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #tabs { display: flex; border-bottom: 1px solid #e2e8f0; background: #f1f5f9; }
+    .tab {
+      flex: 1;
+      padding: 10px 8px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      color: #64748b;
+      border-bottom: 2px solid transparent;
+      transition: all 0.15s;
+    }
+    .tab:hover { color: #475569; }
+    .tab.active { color: #3b82f6; border-bottom-color: #3b82f6; }
+
+    #panel { flex: 1; overflow-y: auto; padding: 14px; }
+
+    /* ── Issue detail ───────────────────────────────────────────────── */
+    .empty { color: #94a3b8; font-size: 13px; text-align: center; padding-top: 48px; line-height: 1.8; }
+    .d-key { font-size: 11px; color: #3b82f6; font-weight: 600; font-family: monospace; margin-bottom: 3px; }
+    .d-summary { font-size: 14px; font-weight: 600; color: #0f172a; line-height: 1.4; margin-bottom: 12px; }
+    .d-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+    .d-field label { display: block; font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin-bottom: 2px; }
+    .d-field span  { font-size: 12px; color: #374151; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 600; }
+    .d-section { margin-top: 14px; }
+    .d-section h4 { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; font-weight: 600; margin-bottom: 6px; }
+    .link-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: #ffffff;
+      margin-bottom: 4px;
+      cursor: pointer;
+      font-size: 11px;
+      border: 1px solid #e8ecf0;
+      transition: border-color 0.15s;
+    }
+    .link-chip:hover { border-color: #cbd5e1; }
+    .lk { color: #3b82f6; font-family: monospace; font-weight: 600; flex-shrink: 0; }
+    .ls { color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* ── Changes panel ──────────────────────────────────────────────── */
+    .change-banner {
+      background: rgba(59,130,246,0.05);
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+    .change-banner h4 { font-size: 11px; font-weight: 600; color: #2563eb; margin-bottom: 8px; }
+    .dep-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 0;
+      border-bottom: 1px solid #dbeafe;
+      font-size: 11px;
+      color: #3b82f6;
+    }
+    .dep-row:last-child { border-bottom: none; }
+    .dep-remove { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 14px; padding: 0 2px; line-height: 1; }
+    .dep-remove:hover { color: #ef4444; }
+    .jira-cmd { background: #f8fafc; border: 1px solid #e8ecf0; border-radius: 6px; padding: 10px; margin-bottom: 8px; font-size: 11px; }
+    .jira-cmd .jc-issue  { color: #2563eb; font-family: monospace; font-weight: 600; margin-bottom: 3px; }
+    .jira-cmd .jc-action { color: #16a34a; margin-bottom: 3px; }
+    .jira-cmd .jc-note   { color: #94a3b8; font-size: 10px; }
+    .section-label { font-size: 10px; color: #94a3b8; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
+
+    /* ── Context menu ───────────────────────────────────────────────── */
+    #ctx-menu {
+      display: none;
+      position: fixed;
+      z-index: 9999;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 4px;
+      min-width: 190px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+    }
+    .ctx-label {
+      padding: 6px 10px 4px;
+      font-size: 10px;
+      font-weight: 600;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-family: monospace;
+    }
+    .ctx-sep { height: 1px; background: #e2e8f0; margin: 4px 0; }
+    .ctx-item {
+      padding: 7px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 13px;
+      color: #1e293b;
+    }
+    .ctx-item:hover { background: #f1f5f9; }
+    .ctx-item.danger { color: #ef4444; }
+
+    /* ── Chip remove button ─────────────────────────────────────────── */
+    .chip-remove {
+      margin-left: auto;
+      flex-shrink: 0;
+      background: none;
+      border: none;
+      color: #94a3b8;
+      cursor: pointer;
+      font-size: 11px;
+      padding: 0 2px;
+      line-height: 1;
+    }
+    .chip-remove:hover { color: #ef4444; }
+    .link-chip { justify-content: space-between; }
+
+    /* ── Objective collapse/expand buttons ─────────────────────────── */
+    #obj-btns { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
+    .obj-toggle-btn {
+      position: absolute;
+      width: 17px; height: 17px;
+      background: #ca8a04;
+      color: #fff;
+      border: 2px solid #fff;
+      border-radius: 50%;
+      font-size: 7px;
+      line-height: 1;
+      cursor: pointer;
+      pointer-events: all;
+      transform: translate(-50%, -50%);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+      transition: background 0.15s, transform 0.15s;
+      z-index: 10;
+      padding: 0;
+      font-family: monospace;
+    }
+    .obj-toggle-btn:hover { background: #92400e; transform: translate(-50%,-50%) scale(1.15); }
+
+    /* ── Zoom controls ──────────────────────────────────────────────────── */
+    #zoom-controls {
+      position: absolute;
+      bottom: 16px;
+      left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 10;
+    }
+    .zoom-btn {
+      width: 32px; height: 32px;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+      background: rgba(255,255,255,0.95);
+      color: #1e293b;
+      font-size: 20px; font-weight: 300;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+      line-height: 1;
+      transition: all 0.15s;
+      padding: 0;
+      user-select: none;
+    }
+    .zoom-btn:hover  { background: #f1f5f9; border-color: #cbd5e1; }
+    .zoom-btn:active { background: #e2e8f0; transform: scale(0.94); }
+
+    /* ── Priority Queue Panel ────────────────────────────────────────────── */
+
+    #pq-panel {
+      width: 440px; flex-shrink: 0;
+      border-left: 1px solid #e2e8f0;
+      background: #f8fafc;
+      flex-direction: column;
+      position: relative;
+    }
+    .pq-panel-hdr {
+      padding: 10px 14px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #fff;
+      display: flex; align-items: center; gap: 6px;
+      flex-shrink: 0;
+    }
+    .pq-panel-hdr h2 { font-size: 14px; font-weight: 600; color: #0f172a; flex: 1; }
+
+    .pq-controls {
+      padding: 10px 14px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #fff;
+      flex-shrink: 0;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .pq-filter-row {
+      display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+      font-size: 12px; color: #64748b;
+    }
+    .pq-filter-label {
+      font-size: 10px; font-weight: 600; color: #94a3b8;
+      text-transform: uppercase; letter-spacing: 0.06em;
+      white-space: nowrap; min-width: 46px;
+    }
+    .pq-chip {
+      padding: 2px 9px; border-radius: 12px; cursor: pointer;
+      font-size: 11px; font-weight: 500;
+      border: 1px solid #e2e8f0; background: #f1f5f9; color: #64748b;
+      transition: all 0.12s; user-select: none;
+    }
+    .pq-chip.active { background: #3b82f6; border-color: #2563eb; color: #fff; }
+    .pq-date-input {
+      padding: 2px 6px; border: 1px solid #e2e8f0; border-radius: 4px;
+      font-size: 11px; color: #374151; outline: none;
+    }
+    .pq-date-input:focus { border-color: #3b82f6; }
+    .pq-hide-label {
+      display: flex; align-items: center; gap: 4px;
+      font-size: 11px; color: #64748b; cursor: pointer; user-select: none;
+    }
+
+    #pq-resize-handle {
+      position: absolute; left: 0; top: 0; bottom: 0;
+      width: 5px; cursor: col-resize; z-index: 5; transition: background 0.15s;
+    }
+    #pq-resize-handle:hover, #pq-resize-handle.active { background: rgba(59,130,246,0.35); }
+
+    .pq-body { flex: 1; overflow-y: auto; padding: 8px; }
+
+    /* Priority group */
+    .pq-group { margin-bottom: 6px; }
+    .pq-group-hdr {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 11px; border-radius: 7px; cursor: pointer;
+      user-select: none; transition: background 0.12s;
+    }
+    .pq-group-hdr:hover { background: rgba(0,0,0,0.03); }
+    .pq-group-chev  { font-size: 9px; color: #94a3b8; width: 10px; flex-shrink: 0; }
+    .pq-group-dot   { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .pq-group-label { font-size: 12px; font-weight: 700; flex: 1; }
+    .pq-group-count { font-size: 11px; color: #94a3b8; }
+    .pq-group-items { padding-left: 0; }
+
+    /* Item row */
+    .pq-row {
+      background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;
+      margin-bottom: 5px; overflow: hidden; transition: border-color 0.15s;
+    }
+    .pq-row:hover { border-color: #cbd5e1; }
+    .pq-row-main {
+      display: flex; align-items: flex-start; gap: 9px;
+      padding: 8px 11px; cursor: pointer; user-select: none;
+    }
+    .pq-rank {
+      width: 22px; height: 22px; border-radius: 4px; margin-top: 2px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 700; flex-shrink: 0;
+      background: #f1f5f9; color: #94a3b8;
+    }
+    .pq-row-info { flex: 1; min-width: 0; }
+    .pq-row-key   { font-size: 10px; color: #94a3b8; font-family: monospace; }
+    .pq-row-title {
+      font-size: 13px; font-weight: 500; color: #0f172a; line-height: 1.35;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .pq-row-meta  { display: flex; align-items: center; gap: 6px; margin-top: 3px; flex-wrap: wrap; }
+    .pq-unblocks-badge {
+      font-size: 10px; color: #64748b;
+    }
+    .pq-blocked-badge {
+      font-size: 10px; font-weight: 600; color: #b91c1c;
+      background: #fee2e2; border-radius: 3px; padding: 1px 5px;
+    }
+    .pq-badges { display: flex; align-items: center; gap: 5px; flex-shrink: 0; margin-top: 1px; }
+    .pq-type-badge {
+      font-size: 9px; font-weight: 700; padding: 2px 5px; border-radius: 3px;
+      border: 1px solid; text-transform: uppercase;
+    }
+    .pq-expand-btn { font-size: 9px; color: #94a3b8; padding: 0 2px; }
+
+    /* Priority chevron icon — stacked ^ or v characters */
+    .pq-prio-icon {
+      display: inline-flex; flex-direction: column; align-items: center;
+      flex-shrink: 0; width: 14px;
+    }
+    .pq-prio-icon span { display: block; font-family: monospace; font-weight: 800; }
+    .pq-prio-icon.pq-prio-critical span { font-size: 10px; line-height: 0.72; color: #b91c1c; }
+    .pq-prio-icon.pq-prio-high     span { font-size: 17px; line-height: 1;    color: #ea580c; }
+    .pq-prio-icon.pq-prio-medium   span { font-size: 9px;  line-height: 0.68; color: #d97706; }
+    .pq-prio-icon.pq-prio-low      span { font-size: 9px;  line-height: 0.68; color: #94a3b8; }
+
+    .pq-detail {
+      border-top: 1px solid #f1f5f9; padding: 10px 13px;
+      background: #f8fafc; font-size: 12px; color: #374151; line-height: 1.6;
+      display: none;
+    }
+    .pq-detail.open { display: block; }
+    .pq-detail-section { margin-top: 9px; }
+    .pq-detail-section:first-child { margin-top: 0; }
+    .pq-detail-label {
+      font-size: 10px; font-weight: 600; color: #94a3b8;
+      text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px;
+    }
+    .pq-detail-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+    .pq-item-chip {
+      font-size: 10px; padding: 2px 7px; border-radius: 4px;
+      border: 1px solid #e2e8f0; background: #fff; color: #374151;
+      font-family: monospace; cursor: pointer; transition: border-color 0.12s;
+    }
+    .pq-item-chip:hover { border-color: #3b82f6; color: #2563eb; }
+
+    /* Blocker list rows inside expanded PQ detail */
+    .pq-blocker-row {
+      display: flex; align-items: baseline; gap: 8px;
+      padding: 5px 8px; border-radius: 6px; margin-bottom: 4px;
+      background: #fff; border: 1px solid #e8ecf0;
+      cursor: pointer; transition: border-color 0.15s;
+    }
+    .pq-blocker-row:hover { border-color: #ef4444; }
+    .pq-blocker-key  { font-size: 10px; font-family: monospace; font-weight: 600; color: #3b82f6; flex-shrink: 0; }
+    .pq-blocker-sum  { font-size: 11px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .pq-explanation {
+      margin-top: 9px; padding: 8px 10px; background: #eff6ff; border-radius: 6px;
+      font-size: 12px; color: #1e40af; line-height: 1.6;
+    }
+    .pq-empty {
+      font-size: 13px; color: #94a3b8; padding: 40px 16px; text-align: center;
+    }
+
+    /* ── Objective Checker modal ────────────────────────────────────────────── */
+    .objck-overlay { position: fixed; inset: 0; z-index: 10000; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; }
+    .objck-dialog  { background: #fff; border-radius: 12px; box-shadow: 0 24px 64px rgba(0,0,0,0.18); width: min(680px, 96vw); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+    .objck-hdr     { padding: 18px 24px 14px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: flex-start; gap: 12px; flex-shrink: 0; }
+    .objck-hdr h2  { font-size: 15px; font-weight: 600; color: #0f172a; }
+    .objck-hdr p   { font-size: 12px; color: #64748b; margin-top: 3px; }
+    .objck-hdr-text { flex: 1; }
+    .objck-body    { flex: 1; overflow-y: auto; padding: 20px 24px; }
+    .objck-uploads { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+    .objck-upload-zone {
+      border: 2px dashed #cbd5e1; border-radius: 10px; padding: 20px 16px;
+      text-align: center; cursor: pointer; transition: all 0.2s; background: #f8fafc;
+    }
+    .objck-upload-zone:hover  { border-color: #3b82f6; background: rgba(59,130,246,0.04); }
+    .objck-upload-zone.loaded { border-color: #16a34a; border-style: solid; background: rgba(22,163,74,0.04); }
+    .objck-upload-zone.drag-over { border-color: #3b82f6; background: rgba(59,130,246,0.08); }
+    .objck-upload-label { font-size: 13px; font-weight: 600; color: #0f172a; margin-bottom: 4px; }
+    .objck-upload-req   { font-size: 10px; font-weight: 700; color: #dc2626; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .objck-upload-hint  { font-size: 11px; color: #94a3b8; line-height: 1.5; }
+    .objck-file-name    { font-size: 11px; color: #16a34a; font-family: monospace; word-break: break-all; min-height: 16px; margin-top: 8px; }
+    .objck-run-row  { display: flex; justify-content: center; margin-bottom: 20px; }
+    .objck-section-hdr {
+      font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase;
+      letter-spacing: 0.06em; padding: 14px 0 8px; border-bottom: 1px solid #f1f5f9; margin-bottom: 8px;
+    }
+    .objck-section-hdr + .objck-section-hdr { margin-top: 16px; }
+    .objck-obj-row { padding: 10px 0; border-bottom: 1px solid #f8fafc; }
+    .objck-obj-row:last-child { border-bottom: none; }
+    .objck-obj-key     { font-size: 10px; color: #94a3b8; font-family: monospace; margin-bottom: 2px; }
+    .objck-obj-summary { font-size: 13px; font-weight: 500; color: #0f172a; margin-bottom: 6px; line-height: 1.4; }
+    .objck-stats   { display: flex; gap: 6px; flex-wrap: wrap; }
+    .objck-stat    { font-size: 10px; padding: 2px 8px; border-radius: 4px; font-weight: 600; white-space: nowrap; }
+    .objck-stat-done   { background: #dcfce7; color: #14532d; }
+    .objck-stat-sprint { background: #dbeafe; color: #1e3a8a; }
+    .objck-stat-total  { background: #f1f5f9; color: #64748b; }
+    .objck-empty { font-size: 13px; color: #94a3b8; text-align: center; padding: 28px 0; }
+
+    /* Expandable objective rows */
+    .objck-obj-hdr { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+    .objck-obj-hdr:hover .objck-obj-summary { color: #2563eb; }
+    .objck-obj-chev { font-size: 9px; color: #94a3b8; width: 12px; flex-shrink: 0; }
+    .objck-detail { padding: 8px 0 4px 18px; border-left: 2px solid #e2e8f0; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .objck-member-row  { display: flex; align-items: baseline; gap: 8px; }
+    .objck-member-key  { font-size: 10px; font-family: monospace; font-weight: 600; color: #3b82f6; flex-shrink: 0; }
+    .objck-member-sum  { font-size: 11px; color: #64748b; }
+    .objck-member-badge { font-size: 9px; padding: 1px 6px; border-radius: 3px; font-weight: 600; flex-shrink: 0; }
+    .objck-mb-done   { background: #dcfce7; color: #14532d; }
+    .objck-mb-sprint { background: #dbeafe; color: #1e3a8a; }
+
+    /* ── Rank override dialog ───────────────────────────────────────────── */
+    #override-dialog {
+      position: fixed; inset: 0; z-index: 10000;
+      background: rgba(0,0,0,0.45);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .override-box {
+      background: #fff; border-radius: 12px; padding: 24px;
+      width: min(440px, 92vw);
+      box-shadow: 0 24px 64px rgba(0,0,0,0.18);
+    }
+    .override-box h3 { font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 4px; }
+    .override-box p  { font-size: 12px; color: #64748b; margin-bottom: 10px; line-height: 1.5; }
+    #override-issue-label { font-weight: 700; color: #2563eb; font-family: monospace; }
+    .override-box textarea {
+      width: 100%; border: 1px solid #e2e8f0; border-radius: 6px;
+      padding: 8px; font-size: 13px; resize: vertical; outline: none;
+      font-family: inherit; color: #1e293b; min-height: 72px;
+    }
+    .override-box textarea:focus { border-color: #3b82f6; }
+    .override-box textarea.error { border-color: #ef4444; }
+    .override-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+    /* ── PQ override row ────────────────────────────────────────────────── */
+    .pq-row.pq-override { border-color: #d97706; border-width: 2px; background: #fffbeb; }
+    .pq-row.pq-override .pq-row-title { font-weight: 700; }
+    .pq-override-badge {
+      font-size: 9px; font-weight: 700; padding: 2px 5px; border-radius: 3px;
+      background: #fef3c7; color: #92400e; border: 1px solid #d97706; white-space: nowrap;
+    }
+
+    /* ── PQ new-item badge ──────────────────────────────────────────────── */
+    .pq-new-badge {
+      font-size: 9px; font-weight: 700; padding: 2px 5px; border-radius: 3px;
+      background: #e0f2fe; color: #0369a1; border: 1px solid #06b6d4; white-space: nowrap;
+    }
+
+  </style>
+</head>
+<body>
+
+<div id="header">
+  <h1>Backlog Assistant</h1>
+  <div class="sep"></div>
+  <button class="btn btn-primary" id="upload-btn">Upload CSV</button>
+  <input type="file" id="file-input" accept=".csv" style="display:none">
+  <button class="btn btn-ghost" id="fs-link-btn" style="display:none" title="Link a save file on your computer — persists across browser cache clears">&#128279; Link Save File</button>
+  <span id="fs-indicator" style="display:none;font-size:12px;color:#64748b;cursor:pointer;border:1px solid #e2e8f0;border-radius:5px;padding:4px 8px" title="Auto-saving to linked file — click to change file"></span>
+  <button class="btn btn-secondary" id="add-dep-btn"  style="display:none">+ Add Dependency</button>
+  <button class="btn btn-ghost"     id="fit-btn"      style="display:none">Fit</button>
+  <button class="btn btn-ghost"     id="collapse-btn" style="display:none">Collapse All</button>
+  <div class="sep" id="session-sep" style="display:none"></div>
+  <button class="btn btn-ghost"     id="export-btn"   style="display:none" title="Save your layout and changes to a file">↓ Export Work</button>
+  <button class="btn btn-ghost"     id="import-btn"   style="display:none" title="Restore layout and changes from a file">↑ Import Work</button>
+  <input type="file" id="session-input" accept=".json" style="display:none">
+  <div class="sep" id="pq-sep" style="display:none"></div>
+  <button class="btn btn-secondary" id="priority-queue-btn" style="display:none" title="View ranked priority queue of work items">&#9776; Priority Queue</button>
+  <button class="btn btn-ghost"     id="obj-checker-btn"    style="display:none" title="Check which objectives are complete or sprint-ready">&#10003; Objective Checker</button>
+  <span id="issue-count"></span>
+  <span id="autosave-badge" style="display:none;font-size:11px;color:#94a3b8;margin-left:4px"></span>
+</div>
+
+<div id="upload-screen">
+  <div style="display:flex;flex-direction:column;align-items:center;gap:16px;max-width:480px">
+    <div id="drop-zone" style="width:100%">
+      <svg width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>
+      </svg>
+      <h2>Upload Jira Backlog CSV</h2>
+      <p>Drag &amp; drop your Jira CSV export here<br>or click to browse files</p>
+    </div>
+    <div id="fs-restore-hint" style="display:none;width:100%;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:14px 18px;text-align:center">
+      <p style="font-size:13px;color:#0369a1;margin-bottom:10px">&#128279; Have a save file from a previous session?<br>You can restore everything without re-uploading your CSV.</p>
+      <button class="btn btn-primary" onclick="openSaveFile()" style="font-size:13px">Open Save File&hellip;</button>
+    </div>
+  </div>
+</div>
+
+<div id="ctx-menu"></div>
+
+<div id="main">
+  <div id="graph-wrap">
+    <div id="graph"></div>
+    <div id="obj-btns"></div>
+
+    <div id="legend">
+      <div class="lg-title">Issue Type</div>
+      <div class="li"><div class="li-dot" style="background:#7c3aed"></div>Epic</div>
+      <div class="li"><div class="li-dot" style="background:#ca8a04"></div>Objective</div>
+      <div class="li"><div class="li-dot" style="background:#16a34a"></div>Story</div>
+      <div class="li"><div class="li-dot" style="background:#2563eb"></div>Task</div>
+      <div class="li"><div class="li-dot" style="background:#d97706"></div>Spike</div>
+      <div class="li"><div class="li-dot" style="background:#ea580c"></div>Risk</div>
+      <div class="li"><div class="li-dot" style="background:#dc2626"></div>Bug</div>
+      <div class="li"><div class="li-dot" style="background:#64748b"></div>Other</div>
+      <div class="lg-title">Edges</div>
+      <div class="li"><div class="li-line" style="color:#ef4444"></div>Blocks</div>
+      <div class="lg-title">Groups</div>
+      <div class="li"><div class="li-area" style="background:rgba(202,138,4,0.12);border:1.5px dashed rgba(202,138,4,0.55);"></div>Objective area</div>
+    </div>
+
+    <div id="add-dep-hint">Click a node, then drag to another to link them</div>
+
+    <div id="zoom-controls">
+      <button id="zoom-in-btn"  class="zoom-btn" title="Zoom in">+</button>
+      <button id="zoom-out-btn" class="zoom-btn" title="Zoom out">&#8722;</button>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <div id="tabs">
+      <div class="tab active" data-tab="issue">Issue</div>
+      <div class="tab"        data-tab="changes" id="changes-tab">Changes</div>
+    </div>
+    <div id="panel">
+      <div class="empty">Click an issue to see details</div>
+    </div>
+  </div>
+
+  <!-- Priority Queue Panel — shown instead of sidebar when open -->
+  <div id="pq-panel" style="display:none">
+    <div id="pq-resize-handle"></div>
+    <div class="pq-panel-hdr">
+      <h2>Priority Queue</h2>
+      <button class="btn btn-ghost" id="pq-refresh-btn" style="font-size:11px;padding:3px 8px">Refresh</button>
+      <button class="btn btn-ghost" id="pq-close-btn"   style="font-size:11px;padding:3px 8px">✕</button>
+    </div>
+    <div class="pq-controls">
+      <div class="pq-filter-row">
+        <span class="pq-filter-label">Type</span>
+        <div id="pq-type-chips" style="display:flex;flex-wrap:wrap;gap:4px"></div>
+      </div>
+      <div class="pq-filter-row">
+        <span class="pq-filter-label">Priority</span>
+        <div id="pq-prio-chips" style="display:flex;flex-wrap:wrap;gap:4px">
+          <span class="pq-chip active" data-prio="Critical">Critical</span>
+          <span class="pq-chip active" data-prio="High">High</span>
+          <span class="pq-chip active" data-prio="Medium">Medium</span>
+          <span class="pq-chip active" data-prio="Low">Low</span>
+        </div>
+      </div>
+    </div>
+    <div class="pq-body" id="pq-list"></div>
+  </div>
+</div>
+
+<!-- Objective Checker Modal -->
+<div id="objck-modal" class="objck-overlay" style="display:none">
+  <div class="objck-dialog">
+    <div class="objck-hdr">
+      <div class="objck-hdr-text">
+        <h2>Objective Checker</h2>
+        <p>Upload your completed work and current sprint exports to check which objectives are on track.</p>
+      </div>
+      <button class="btn btn-ghost" id="objck-close-btn">✕ Close</button>
+    </div>
+    <div class="objck-body">
+      <div class="objck-uploads">
+        <div class="objck-upload-zone" id="objck-completed-zone">
+          <div class="objck-upload-label">Completed Work</div>
+          <div class="objck-upload-req">Required</div>
+          <div class="objck-upload-hint">Jira CSV export of previously completed items</div>
+          <input type="file" id="objck-completed-input" accept=".csv" style="display:none">
+          <div class="objck-file-name" id="objck-completed-file"></div>
+        </div>
+        <div class="objck-upload-zone" id="objck-sprint-zone">
+          <div class="objck-upload-label">Current Sprint</div>
+          <div class="objck-upload-req">Required</div>
+          <div class="objck-upload-hint">Jira CSV export of items in your current sprint plan</div>
+          <input type="file" id="objck-sprint-input" accept=".csv" style="display:none">
+          <div class="objck-file-name" id="objck-sprint-file"></div>
+        </div>
+      </div>
+      <div class="objck-run-row">
+        <button class="btn btn-primary" id="objck-run-btn" disabled>Check Objectives</button>
+      </div>
+      <div id="objck-results" style="display:none"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Rank override dialog -->
+<div id="override-dialog" style="display:none">
+  <div class="override-box">
+    <h3>Override Rank</h3>
+    <p>Issue: <span id="override-issue-label"></span></p>
+    <textarea id="override-reason" placeholder="Reason for override (required)…"></textarea>
+    <div class="override-actions">
+      <button class="btn btn-secondary" id="override-cancel">Cancel</button>
+      <button class="btn btn-primary"   id="override-confirm">Confirm Override</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── State ──────────────────────────────────────────────────────────────────
+const state = {
+  issues:          {},        // key → issue object
+  csvEdges:        [],        // edges parsed from CSV
+  newDeps:         [],        // edges added by the user (visible in graph)
+  removedEdgeIds:  new Set(), // CSV edge IDs hidden from graph by user
+  objectiveGroups:     {},    // objectiveKey → [childKey, ...]
+  collapsedObjectives: new Set(), // set of objective keys currently collapsed
+  selectedNode:    null,
+  activeTab:       'issue',
+  addingEdge:      false,
+  rankOverrides:   {},   // key → { reason: string }
+  newIssueKeys:    new Set(), // keys added in the most recent CSV reload
+  csvText:         '',        // raw CSV text — used by file-based persistence
+};
+
+let visNodes, visEdges, network;
+let _carryPositions = null; // positions to apply after next graph stabilisation (CSV reload)
+let _hoveredNode    = null; // key of the node whose dependency chain is currently highlighted
+let _objBtnRaf      = null; // rAF handle (reserved for future use)
+
+// ── Color maps ─────────────────────────────────────────────────────────────
+const TYPE_COLOR = {
+  'Epic':      { bg: '#f3e8ff', border: '#7c3aed', font: '#3b0764' },
+  'Objective': { bg: '#fef9c3', border: '#ca8a04', font: '#713f12' },
+  'Story':     { bg: '#dcfce7', border: '#16a34a', font: '#14532d' },
+  'Task':      { bg: '#dbeafe', border: '#2563eb', font: '#1e3a8a' },
+  'Spike':     { bg: '#fff7ed', border: '#d97706', font: '#7c2d12' },
+  'Risk':      { bg: '#ffedd5', border: '#ea580c', font: '#7c2d12' },
+  'Bug':       { bg: '#fee2e2', border: '#dc2626', font: '#7f1d1d' },
+  'Subtask':   { bg: '#f1f5f9', border: '#64748b', font: '#374151' },
+  'Sub-task':  { bg: '#f1f5f9', border: '#64748b', font: '#374151' },
+};
+const DEFAULT_COLOR = { bg: '#eff6ff', border: '#3b82f6', font: '#1e3a8a' };
+
+function typeColor(type) { return TYPE_COLOR[type] || DEFAULT_COLOR; }
+
+const STATUS_MAP = [
+  ['Blocked',          '#dc2626'],
+  ['In Progress',      '#2563eb'],
+  ['In Development',   '#2563eb'],
+  ['Ready for Review', '#7c3aed'],
+  ['In Review',        '#7c3aed'],
+  ['Done',             '#059669'],
+  ['Closed',           '#059669'],
+  ['Cancelled',        '#374151'],
+];
+function statusColor(s) {
+  if (!s) return '#475569';
+  const lower = s.toLowerCase();
+  const match = STATUS_MAP.find(([k]) => lower.includes(k.toLowerCase()));
+  return match ? match[1] : '#475569';
+}
+
+// ── CSV Parsing ────────────────────────────────────────────────────────────
+function parseCSV(text) {
+  const result = Papa.parse(text, { header: false, skipEmptyLines: false });
+  const rows   = result.data;
+  if (!rows.length) return { issues: {}, edges: [] };
+
+  const hdrs = rows[0];
+  const col  = name => hdrs.indexOf(name);
+  const cols = name => hdrs.reduce((a, h, i) => h === name ? [...a, i] : a, []);
+  // Case-insensitive fallback for columns whose header casing can vary between Jira exports
+  const colI = name => {
+    const exact = col(name);
+    if (exact >= 0) return exact;
+    const lower = name.toLowerCase();
+    return hdrs.findIndex(h => h.trim().toLowerCase() === lower);
+  };
+
+  const C = {
+    summary:    col('Summary'),
+    key:        col('Issue key'),
+    type:       col('Issue Type'),
+    status:     col('Status'),
+    priority:   colI('Priority'),
+    assignee:   col('Assignee'),
+    parentKey:  col('Parent key'),
+    parentSum:  col('Parent summary'),
+    sprint:     cols('Sprint'),
+    outBlocks:  cols('Outward issue link (Blocks)'),
+    inBlocks:   cols('Inward issue link (Blocks)'),
+    outRelates: cols('Outward issue link (Relates)'),
+    inRelates:  cols('Inward issue link (Relates)'),
+    storyPts:   [
+      col('Custom field (Story Points)'),
+      col('Custom field (Story point estimate)'),
+      col('Custom field (Story Points (Fibonacci))'),
+      col('Custom field (Story Points Legacy)'),
+    ].filter(i => i >= 0),
+    epicName: col('Custom field (Epic Name)'),
+  };
+
+  const issues  = {};
+  const edgeSet = new Set();
+  const edges   = [];
+  let   eid     = 0;
+
+  function addEdge(from, to, type) {
+    from = String(from || '').trim();
+    to   = String(to   || '').trim();
+    if (!from || !to || from === to) return;
+    const k = `${from}→${to}`;
+    if (edgeSet.has(k)) return;
+    edgeSet.add(k);
+    edges.push({ id: `ce${eid++}`, from, to, type, source: 'csv' });
+  }
+
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r];
+    const key = String(row[C.key] || '').trim();
+    if (!key) continue;
+
+    const sp     = C.storyPts.map(c => row[c]).find(v => v && String(v).trim()) || '';
+    const sprint = C.sprint.map(c => row[c]).find(v => v && String(v).trim()) || '';
+
+    issues[key] = {
+      key,
+      summary:       String(row[C.summary]  || '').trim(),
+      type:          String(row[C.type]     || '').trim(),
+      status:        String(row[C.status]   || '').trim(),
+      priority:      String(row[C.priority] || '').trim(),
+      assignee:      String(row[C.assignee] || '').trim(),
+      storyPoints:   String(sp).trim(),
+      sprint:        String(sprint).trim(),
+      parentKey:     String(row[C.parentKey] || '').trim(),
+      parentSummary: String(row[C.parentSum] || '').trim(),
+      epicName:      C.epicName >= 0 ? String(row[C.epicName] || '').trim() : '',
+    };
+
+    // Blocks/blocked-by links are intentionally not read from the CSV —
+    // blocking relationships are established only within the visualizer.
+    C.outRelates.forEach(c => addEdge(key,    row[c], 'relates'));
+    C.inRelates.forEach(c  => addEdge(row[c], key,    'relates'));
+  }
+
+  return { issues, edges };
+}
+
+// ── vis.js node/edge builders ──────────────────────────────────────────────
+function makeVisNode(issue) {
+  const c = typeColor(issue.type);
+  // Priority chevron icon — strip Jira's "N-" numeric prefix then map to chars
+  const _p = issue.type === 'Objective' ? '' : String(issue.priority || '').trim().replace(/^\d+\s*[-–]\s*/, '').toLowerCase();
+  const prioChars = _p === 'critical' ? '^^^' : _p === 'high' ? '^^' : _p === 'medium' ? '^' : _p === 'low' ? 'v' : '';
+  const isOverridden = !!state.rankOverrides[issue.key];
+  const isNew        = state.newIssueKeys.has(issue.key);
+  const overridePrefix = isOverridden ? '★ ' : '';
+  const newPrefix      = isNew        ? '✦ ' : '';
+  return {
+    id:    issue.key,
+    label: `${overridePrefix}${newPrefix}${issue.key}${prioChars ? '  ' + prioChars : ''}\n${trunc(issue.summary, 34)}`,
+    title: buildTooltip(issue),
+    color: {
+      background: c.bg,
+      border:     isOverridden ? '#d97706' : c.border,
+      highlight:  { background: c.bg, border: '#f59e0b' },
+      hover:      { background: c.bg, border: '#60a5fa' },
+    },
+    font:  { color: c.font, size: 11, face: 'monospace', multi: false },
+    shape: 'box',
+    margin: { top: 6, bottom: 6, left: 8, right: 8 },
+    widthConstraint: { maximum: 200 },
+    borderWidth: isOverridden ? 4 : isNew ? 3 : 2,
+    shadow: isOverridden
+      ? { enabled: true, size: 8,  color: 'rgba(217,119,6,0.30)' }
+      : isNew
+        ? { enabled: true, size: 10, color: 'rgba(6,182,212,0.40)' }
+        : { enabled: true, size: 4,  color: 'rgba(0,0,0,0.12)' },
+  };
+}
+
+function makeVisEdge(e) {
+  return {
+    id:     e.id,
+    from:   e.from,
+    to:     e.to,
+    arrows: { to: { enabled: true, scaleFactor: 0.7 } },
+    color:  { color: '#ef4444', highlight: '#f59e0b', hover: '#f59e0b' },
+    dashes: false,
+    width:  1.5,
+    smooth: { type: 'continuous' },
+    title:  `blocks: ${e.from} → ${e.to}`,
+  };
+}
+
+function buildTooltip(issue) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'font:12px/1.6 sans-serif;max-width:320px;padding:6px';
+
+  const summary = document.createElement('div');
+  summary.textContent = issue.summary;
+  wrap.appendChild(summary);
+
+  if (issue.type !== 'Objective') {
+    const prio = document.createElement('div');
+    const prioLabel = document.createElement('b');
+    prioLabel.textContent = 'Priority: ';
+    prio.appendChild(prioLabel);
+    prio.appendChild(document.createTextNode(issue.priority || '—'));
+    wrap.appendChild(prio);
+
+    const ovr = state.rankOverrides[issue.key];
+    if (ovr) {
+      const ovrEl = document.createElement('div');
+      const ovrLabel = document.createElement('b');
+      ovrLabel.textContent = '★ Rank override: ';
+      ovrLabel.style.color = '#d97706';
+      ovrEl.appendChild(ovrLabel);
+      ovrEl.appendChild(document.createTextNode(ovr.reason));
+      wrap.appendChild(ovrEl);
+    }
+  }
+
+  return wrap;
+}
+
+// ── Objective area color (yellow, matching Objective node color) ──────────
+const OBJECTIVE_AREA = {
+  fill:    'rgba(202,138,4,0.08)',
+  fillH:   'rgba(202,138,4,0.18)',
+  stroke:  'rgba(202,138,4,0.45)',
+  strokeH: 'rgba(202,138,4,0.85)',
+};
+
+// ── Shared bounding-box helper (used by drawing and hit-testing) ───────────
+function computeGroupBB(nodeIds) {
+  const pad = 28;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let hasAny = false;
+  nodeIds.forEach(id => {
+    try {
+      const bb = network.getBoundingBox(id);
+      if (bb && isFinite(bb.left)) {
+        minX = Math.min(minX, bb.left); minY = Math.min(minY, bb.top);
+        maxX = Math.max(maxX, bb.right); maxY = Math.max(maxY, bb.bottom);
+        hasAny = true;
+      }
+    } catch (_) {
+      const pos = (network.getPositions([id]) || {})[id];
+      if (pos) {
+        minX = Math.min(minX, pos.x - 110); minY = Math.min(minY, pos.y - 24);
+        maxX = Math.max(maxX, pos.x + 110); maxY = Math.max(maxY, pos.y + 24);
+        hasAny = true;
+      }
+    }
+  });
+  if (!hasAny) return null;
+  return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+}
+
+// Returns the objective key whose area contains graph-coord position pos,
+// excluding excludeId from each group's BB calculation (the node being dragged).
+function getObjectiveForPosition(pos, excludeId) {
+  const objectives = Object.values(state.issues).filter(i => i.type === 'Objective');
+  for (const obj of objectives) {
+    const members = visibleGroupMembers(obj.key).filter(id => id !== excludeId);
+    const bb = computeGroupBB(members);
+    if (!bb) continue;
+    if (pos.x >= bb.minX && pos.x <= bb.maxX && pos.y >= bb.minY && pos.y <= bb.maxY) return obj.key;
+  }
+  return null;
+}
+
+function addToObjective(childKey, objKey) {
+  if ((state.objectiveGroups[objKey] || []).includes(childKey)) return;
+  // Prefer restoring a removed CSV relates edge over adding a new one
+  const removedCSV = state.csvEdges.find(e =>
+    state.removedEdgeIds.has(e.id) && e.type === 'relates' &&
+    ((e.from === objKey && e.to === childKey) || (e.from === childKey && e.to === objKey))
+  );
+  if (removedCSV) {
+    state.removedEdgeIds.delete(removedCSV.id);
+  } else {
+    const exists = state.newDeps.some(e =>
+      e.type === 'relates' &&
+      ((e.from === objKey && e.to === childKey) || (e.from === childKey && e.to === objKey))
+    );
+    if (!exists) {
+      state.newDeps.push({ id: `ue${Date.now()}`, from: objKey, to: childKey, type: 'relates', source: 'user' });
+    }
+  }
+  rebuildObjectiveGroups();
+  updateChangesTab();
+  renderSidebar();
+  scheduleAutoSave();
+}
+
+function removeFromObjective(childKey, objKey) {
+  const activeCSV = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+  const edge = [...activeCSV, ...state.newDeps].find(e =>
+    e.type === 'relates' &&
+    ((e.from === objKey && e.to === childKey) || (e.from === childKey && e.to === objKey))
+  );
+  if (!edge) return;
+  if (state.csvEdges.some(e => e.id === edge.id)) {
+    state.removedEdgeIds.add(edge.id);
+  } else {
+    state.newDeps = state.newDeps.filter(e => e.id !== edge.id);
+  }
+  rebuildObjectiveGroups();
+  updateChangesTab();
+  renderSidebar();
+  scheduleAutoSave();
+}
+
+// ── Collapse / Expand objectives ──────────────────────────────────────────
+
+// Convert a graph-space coordinate to a CSS pixel offset within #graph-wrap
+function graphToDOM(gx, gy) {
+  const scale  = network.getScale();
+  const view   = network.getViewPosition();
+  const rect   = document.getElementById('graph').getBoundingClientRect();
+  return { x: (gx - view.x) * scale + rect.width / 2,
+           y: (gy - view.y) * scale + rect.height / 2 };
+}
+
+// Members of an objective group that are currently visible
+function visibleGroupMembers(objKey) {
+  if (state.collapsedObjectives.has(objKey)) return [objKey];
+  return [objKey, ...(state.objectiveGroups[objKey] || [])];
+}
+
+// Ensure each child node's hidden flag matches its objective's collapse state
+function syncCollapseState() {
+  if (!visNodes || !state.collapsedObjectives) return;
+  Object.keys(state.issues).forEach(id => {
+    if (state.issues[id].type === 'Objective') return;
+    const node = visNodes.get(id);
+    if (!node) return;
+    let shouldHide = false;
+    for (const [objKey, children] of Object.entries(state.objectiveGroups)) {
+      if (children.includes(id) && state.collapsedObjectives.has(objKey)) {
+        shouldHide = true;
+        break;
+      }
+    }
+    if (!!node.hidden !== shouldHide) visNodes.update([{ id, hidden: shouldHide }]);
+  });
+}
+
+function collapseObjective(objKey) {
+  if (state.collapsedObjectives.has(objKey)) return;
+  state.collapsedObjectives.add(objKey);
+  const children = state.objectiveGroups[objKey] || [];
+  if (children.length) visNodes.update(children.map(id => ({ id, hidden: true })));
+  updateObjectiveButtons();
+  updateCollapseBtn();
+}
+
+function expandObjective(objKey) {
+  if (!state.collapsedObjectives.has(objKey)) return;
+  state.collapsedObjectives.delete(objKey);
+  const children = state.objectiveGroups[objKey] || [];
+  if (children.length) visNodes.update(children.map(id => ({ id, hidden: false })));
+  updateObjectiveButtons();
+  updateCollapseBtn();
+}
+
+function toggleObjective(objKey) {
+  if (state.collapsedObjectives.has(objKey)) expandObjective(objKey);
+  else collapseObjective(objKey);
+}
+
+function updateCollapseBtn() {
+  const btn  = document.getElementById('collapse-btn');
+  if (!btn) return;
+  const objs = Object.values(state.issues).filter(i => i.type === 'Objective');
+  const allCollapsed = objs.length > 0 && objs.every(o => state.collapsedObjectives.has(o.key));
+  btn.textContent = allCollapsed ? 'Expand All' : 'Collapse All';
+}
+
+function updateObjectiveButtons() {
+  const container = document.getElementById('obj-btns');
+  if (!container || !network) return;
+
+  const objs      = Object.values(state.issues).filter(i => i.type === 'Objective');
+  const objKeySet = new Set(objs.map(o => o.key));
+
+  // Index existing buttons by objective key — avoids clearing the DOM each frame
+  const existing = {};
+  Array.from(container.querySelectorAll('.obj-toggle-btn')).forEach(b => {
+    if (objKeySet.has(b.dataset.objKey)) {
+      existing[b.dataset.objKey] = b;
+    } else {
+      b.remove(); // objective no longer exists
+    }
+  });
+
+  // Update or create a button for each objective (in-place position update)
+  objs.forEach(obj => {
+    let bb;
+    try { bb = network.getBoundingBox(obj.key); } catch (_) { return; }
+    if (!bb || !isFinite(bb.right)) return;
+    const dom       = graphToDOM(bb.right, bb.top);
+    const collapsed = state.collapsedObjectives.has(obj.key);
+
+    let btn = existing[obj.key];
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.className      = 'obj-toggle-btn';
+      btn.dataset.objKey = obj.key;
+      btn.addEventListener('click', e => { e.stopPropagation(); toggleObjective(obj.key); });
+      container.appendChild(btn);
+    }
+
+    btn.style.left  = dom.x + 'px';
+    btn.style.top   = dom.y + 'px';
+    btn.textContent = collapsed ? '▶' : '▼';
+    btn.title       = collapsed ? `Expand ${obj.key}` : `Collapse ${obj.key}`;
+  });
+}
+
+let dragHoverObjective = null;
+
+function drawObjectiveAreas(ctx) {
+  if (!network || !state.objectiveGroups) return;
+  const objectives = Object.values(state.issues).filter(i => i.type === 'Objective');
+  if (!objectives.length) return;
+
+  // When hovering an Objective, dim every other objective's canvas area.
+  const focusedObj = (_hoveredNode && state.issues[_hoveredNode] &&
+                      state.issues[_hoveredNode].type === 'Objective')
+    ? _hoveredNode : null;
+
+  objectives.forEach(obj => {
+    const bb = computeGroupBB(visibleGroupMembers(obj.key));
+    if (!bb) return;
+
+    const x = bb.minX, y = bb.minY;
+    const w = bb.maxX - bb.minX, h = bb.maxY - bb.minY;
+    const r = 16;
+    const dragHov = dragHoverObjective === obj.key;
+    const dimmed  = focusedObj && obj.key !== focusedObj;
+
+    const fill   = dimmed ? 'rgba(202,138,4,0.03)' : dragHov ? OBJECTIVE_AREA.fillH   : OBJECTIVE_AREA.fill;
+    const stroke  = dimmed ? 'rgba(202,138,4,0.12)' : dragHov ? OBJECTIVE_AREA.strokeH : OBJECTIVE_AREA.stroke;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y,     x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h,     x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y,         x + r, y);
+    ctx.closePath();
+    ctx.fillStyle   = fill;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth   = dragHov ? 2.5 : 2;
+    if (!dragHov) ctx.setLineDash([8, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  });
+}
+
+// ── Hover: dependency-chain focus (dim everything outside the chain) ──────────
+
+// Returns the Set of node IDs reachable from nodeId through blocking edges in
+// either direction (i.e. the full connected component of the blocking subgraph).
+function getDependencyChain(nodeId) {
+  const issue = state.issues[nodeId];
+
+  // Objectives have no blocking edges — their "chain" is themselves plus every
+  // work item currently related (grouped) under them.
+  if (issue && issue.type === 'Objective') {
+    const chain = new Set([nodeId]);
+    (state.objectiveGroups[nodeId] || []).forEach(k => chain.add(k));
+    return chain;
+  }
+
+  // Non-objectives: follow blocking edges downstream transitively.
+  const activeBlocks = [
+    ...state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id) && e.type === 'blocks'),
+    ...state.newDeps.filter(e => e.type === 'blocks'),
+  ];
+  const adj = {};
+  Object.keys(state.issues).forEach(k => { adj[k] = []; });
+  activeBlocks.forEach(e => {
+    if (adj[e.from]) adj[e.from].push(e.to);
+  });
+  const chain = new Set([nodeId]);
+  const queue = [nodeId];
+  while (queue.length) {
+    const k = queue.shift();
+    (adj[k] || []).forEach(n => { if (!chain.has(n)) { chain.add(n); queue.push(n); } });
+  }
+  return chain;
+}
+
+// Dim all nodes/edges NOT in the dependency chain of hoveredId.
+// Chain nodes are restored to their canonical appearance so switching between
+// hovered nodes works without a separate clear pass.
+function applyHoverDim(hoveredId) {
+  if (!visNodes || !visEdges) return;
+
+  const chain = getDependencyChain(hoveredId);
+
+  const activeBlocks = [
+    ...state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id) && e.type === 'blocks'),
+    ...state.newDeps.filter(e => e.type === 'blocks'),
+  ];
+  const chainEdgeIds = new Set(
+    activeBlocks.filter(e => chain.has(e.from) && chain.has(e.to)).map(e => e.id)
+  );
+
+  visNodes.update(
+    visNodes.get()
+      .filter(n => !!state.issues[n.id])  // skip phantom label nodes
+      .map(n => chain.has(n.id)
+        ? makeVisNode(state.issues[n.id])  // restore chain node to full colour
+        : {                                // dim non-chain node to low-saturation grey
+            id:          n.id,
+            color:       {
+              background: '#f1f5f9',
+              border:     '#e2e8f0',
+              highlight:  { background: '#f1f5f9', border: '#e2e8f0' },
+              hover:      { background: '#f1f5f9', border: '#e2e8f0' },
+            },
+            font:        { color: '#b8c1cc', size: 11, face: 'monospace', multi: false },
+            borderWidth: 1,
+            shadow:      { enabled: false },
+          }
+      )
+  );
+
+  visEdges.update(
+    visEdges.get().map(e => {
+      if (chainEdgeIds.has(e.id)) {
+        const src = activeBlocks.find(ae => ae.id === e.id);
+        return src ? makeVisEdge(src) : e;  // restore chain edge to full colour
+      }
+      return { id: e.id, color: { color: '#e2e8f0', highlight: '#e2e8f0', hover: '#e2e8f0' }, width: 0.5 };
+    })
+  );
+
+  _hoveredNode = hoveredId;
+}
+
+// Restore every node and edge to its canonical appearance.
+function clearHoverDim() {
+  if (!_hoveredNode || !visNodes) return;
+  _hoveredNode = null;
+
+  visNodes.update(
+    Object.values(state.issues).filter(i => visNodes.get(i.key)).map(makeVisNode)
+  );
+
+  const activeEdges = [
+    ...state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id) && e.type !== 'relates'),
+    ...state.newDeps.filter(e => e.type !== 'relates'),
+  ];
+  visEdges.update(activeEdges.filter(e => visEdges.get(e.id)).map(makeVisEdge));
+}
+
+// ── Graph initialization ───────────────────────────────────────────────────
+function buildGraph(issues, csvEdges) {
+  // Destroy the previous network before creating a new one so its pointer
+  // event listeners are removed from the container element.
+  if (_objBtnRaf) { cancelAnimationFrame(_objBtnRaf); _objBtnRaf = null; }
+  if (network) { network.destroy(); network = null; }
+
+  const known = new Set(Object.keys(issues));
+
+  visNodes = new vis.DataSet(Object.values(issues).map(makeVisNode));
+  visEdges = new vis.DataSet(
+    csvEdges.filter(e =>
+      (known.has(e.from) || known.has(e.to)) && e.type !== 'relates'
+    ).map(makeVisEdge)
+  );
+
+  const container = document.getElementById('graph');
+  network = new vis.Network(container, { nodes: visNodes, edges: visEdges }, {
+    nodes: { shape: 'box' },
+    edges: { smooth: { enabled: true, type: 'continuous' } },
+    physics: {
+      enabled: true,
+      solver: 'forceAtlas2Based',
+      forceAtlas2Based: {
+        gravitationalConstant: -80,
+        centralGravity: 0.003,
+        springLength: 180,
+        springConstant: 0.06,
+        damping: 0.5,
+      },
+      stabilization: { iterations: 300, updateInterval: 30 },
+    },
+    interaction: {
+      hover: true,
+      tooltipDelay: 300,
+      multiselect: true,
+      zoomView: false,
+      dragView: false, // pan handled by custom mousedown/mousemove/mouseup below
+    },
+    manipulation: {
+      enabled: true,   // must be true so the addEdge callback is wired up
+      addNode:    false,
+      editNode:   false,
+      editEdge:   false,
+      deleteNode: false,
+      deleteEdge: false,
+      addEdge: (edgeData, callback) => {
+        if (edgeData.from === edgeData.to) { callback(null); return; }
+        if (!issues[edgeData.from] || !issues[edgeData.to]) { callback(null); return; }
+        if (issues[edgeData.from].type === 'Objective' || issues[edgeData.to].type === 'Objective') { callback(null); return; }
+
+        const id  = `ue${Date.now()}`;
+        const dep = { id, from: edgeData.from, to: edgeData.to, type: 'blocks', source: 'user' };
+        state.newDeps.push(dep);
+        callback(makeVisEdge(dep));
+
+        // Stay in add-edge mode so the user can keep adding without re-clicking
+        if (state.addingEdge) network.addEdgeMode();
+        rebuildObjectiveGroups();
+        updateChangesTab();
+        renderSidebar();
+        scheduleAutoSave();
+      },
+    },
+  });
+
+  network.on('click', params => {
+    if (params.nodes.length) {
+      state.selectedNode = params.nodes[0];
+      if (state.activeTab !== 'issue') switchTab('issue');
+      renderSidebar();
+    }
+  });
+
+  // ── Hover dim: desaturate nodes/edges outside the hovered dependency chain ─
+  network.on('hoverNode', params => {
+    if (!state.addingEdge) applyHoverDim(params.node);
+  });
+  network.on('blurNode', () => clearHoverDim());
+
+  // ── Drag: multi-select aware; Objectives pull unselected children ────────
+  // dragState      — tracks objectives and the children they need to pull along
+  // nonObjDragState — array of { id, currentObj } for every non-objective being dragged
+  let dragState     = null;
+  let nonObjDragState = null;
+
+  network.on('dragStart', params => {
+    if (!params.nodes.length) return;
+    const dragged    = params.nodes;          // all nodes in the active drag
+    const draggedSet = new Set(dragged);
+
+    // ── Objectives: pull whichever children are NOT already selected ────────
+    const objsInDrag = dragged.filter(id => state.issues[id] && state.issues[id].type === 'Objective');
+    if (objsInDrag.length) {
+      const childrenToFollow = [];
+      objsInDrag.forEach(objId => {
+        (state.objectiveGroups[objId] || []).forEach(cid => {
+          if (!draggedSet.has(cid)) childrenToFollow.push(cid);
+        });
+      });
+      const tracked = [...objsInDrag, ...childrenToFollow];
+      dragState = { primaryId: objsInDrag[0], childrenToFollow, startPos: network.getPositions(tracked) };
+    }
+
+    // ── Non-objectives: note each one's current objective (for drag-to-add) ─
+    const nonObjs = dragged.filter(id => state.issues[id] && state.issues[id].type !== 'Objective');
+    nonObjDragState = nonObjs.map(id => {
+      let currentObj = null;
+      for (const [objKey, children] of Object.entries(state.objectiveGroups)) {
+        if (!children.includes(id)) continue;
+        const activeCSV  = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+        const hasRelates = [...activeCSV, ...state.newDeps].some(e =>
+          e.type === 'relates' &&
+          ((e.from === objKey && e.to === id) || (e.from === id && e.to === objKey))
+        );
+        if (hasRelates) { currentObj = objKey; break; }
+      }
+      return { id, currentObj };
+    });
+  });
+
+  network.on('dragging', params => {
+    // Objectives: apply the same delta to each unselected child
+    if (dragState && params.nodes.includes(dragState.primaryId)) {
+      const cur = network.getPositions([dragState.primaryId])[dragState.primaryId];
+      const dx  = cur.x - dragState.startPos[dragState.primaryId].x;
+      const dy  = cur.y - dragState.startPos[dragState.primaryId].y;
+      if (dragState.childrenToFollow.length) {
+        visNodes.update(dragState.childrenToFollow.map(cid => ({
+          id: cid,
+          x: dragState.startPos[cid].x + dx,
+          y: dragState.startPos[cid].y + dy,
+        })));
+      }
+    }
+
+    // Highlight a drop target only when exactly one free (unrelated) item is being dragged
+    if (nonObjDragState) {
+      const prev      = dragHoverObjective;
+      const freeItems = nonObjDragState.filter(s => !s.currentObj);
+      if (freeItems.length === 1) {
+        const pos = (network.getPositions([freeItems[0].id]) || {})[freeItems[0].id];
+        dragHoverObjective = pos ? getObjectiveForPosition(pos, freeItems[0].id) : null;
+      } else {
+        dragHoverObjective = null;
+      }
+      if (dragHoverObjective !== prev) network.redraw();
+    }
+
+    updateObjectiveButtons();
+  });
+
+  network.on('dragEnd', () => {
+    if (nonObjDragState) {
+      // For each free item, check whether it landed inside an objective area
+      nonObjDragState.forEach(({ id, currentObj }) => {
+        if (currentObj) return;             // drag never un-relates — use right-click
+        const pos = (network.getPositions([id]) || {})[id];
+        if (!pos) return;
+        const targetObj = getObjectiveForPosition(pos, id);
+        if (targetObj) addToObjective(id, targetObj);
+      });
+      dragHoverObjective = null;
+      nonObjDragState    = null;
+    }
+    dragState = null;
+    updateObjectiveButtons();
+    scheduleAutoSave();
+  });
+
+  network.on('afterDrawing',  () => updateObjectiveButtons());
+  network.on('beforeDrawing', ctx => drawObjectiveAreas(ctx));
+
+  // ── Right-click context menu ─────────────────────────────────────────────
+  network.on('oncontext', params => {
+    params.event.preventDefault();
+    const dom    = params.pointer.DOM;
+    const edgeId = network.getEdgeAt(dom);
+    const nodeId = network.getNodeAt(dom);
+
+    if (edgeId && !String(edgeId).startsWith('__')) {
+      const edge = visEdges.get(edgeId);
+      if (!edge || !state.issues[edge.from] || !state.issues[edge.to]) return;
+      showCtxMenu(params.event.clientX, params.event.clientY, [
+        { label: `${edge.from} → ${edge.to}` },
+        { sep: true },
+        { label: '↔  Reverse direction', action: () => reverseEdge(edgeId) },
+        { label: '✕  Remove dependency', danger: true, action: () => removeEdge(edgeId) },
+      ]);
+    } else if (nodeId && state.issues[nodeId]) {
+      const isObj = state.issues[nodeId].type === 'Objective';
+
+      // Active blocks edges connected to this node (used for Remove / Reverse)
+      const connectedBlocks = [
+        ...state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id) && e.type === 'blocks'),
+        ...state.newDeps.filter(e => e.type === 'blocks'),
+      ].filter(e => (e.from === nodeId || e.to === nodeId) && visEdges.get(e.id));
+
+      const ctxItems = [
+        { label: nodeId },
+        { sep: true },
+        ...(!isObj ? [{ label: '+  Add dependency…', action: () => setAddingEdge(true) }, { sep: true }] : []),
+        state.rankOverrides[nodeId]
+          ? { label: '↩  Remove rank override', action: () => removeRankOverride(nodeId) }
+          : { label: '⬆  Override rank…',       action: () => showOverrideDialog(nodeId) },
+      ];
+
+      if (connectedBlocks.length) {
+        ctxItems.push({ sep: true });
+        connectedBlocks.forEach(e => {
+          ctxItems.push({ label: `↔  Reverse ${e.from} → ${e.to}`, action: () => reverseEdge(e.id) });
+        });
+        connectedBlocks.forEach(e => {
+          ctxItems.push({ label: `✕  Remove ${e.from} → ${e.to}`, danger: true, action: () => removeEdge(e.id) });
+        });
+      }
+
+      // Un-relate from parent objective (non-objectives only)
+      if (!isObj) {
+        for (const [objKey, children] of Object.entries(state.objectiveGroups)) {
+          if (!children.includes(nodeId)) continue;
+          const activeCSV  = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+          const hasRelates = [...activeCSV, ...state.newDeps].some(e =>
+            e.type === 'relates' &&
+            ((e.from === objKey && e.to === nodeId) || (e.from === nodeId && e.to === objKey))
+          );
+          if (hasRelates) {
+            ctxItems.push({ sep: true });
+            ctxItems.push({ label: `↗  Un-relate from ${objKey}`, action: () => removeFromObjective(nodeId, objKey) });
+            break;
+          }
+        }
+      }
+
+      showCtxMenu(params.event.clientX, params.event.clientY, ctxItems);
+    }
+  });
+
+  network.on('stabilizationIterationsDone', () => {
+    network.setOptions({ physics: { enabled: false } });
+    separateIsolatedNodes();
+
+    if (_carryPositions) {
+      // CSV reload path: apply only positions — edges and overrides were already
+      // set during the reload; a full applySession would clobber them.
+      const posUpdates = Object.entries(_carryPositions)
+        .filter(([id]) => visNodes.get(id))
+        .map(([id, p]) => ({ id, x: p.x, y: p.y }));
+      if (posUpdates.length) visNodes.update(posUpdates);
+      _carryPositions = null;
+      scheduleAutoSave(); // write the new state (retained edges + restored positions) to localStorage
+    } else {
+      // First load / browser refresh: restore full session from localStorage
+      try {
+        const saved = localStorage.getItem(SESSION_KEY);
+        if (saved) {
+          const data = JSON.parse(saved);
+          // Only restore if the CSV has meaningful overlap with the saved session
+          const savedKeys = new Set(Object.keys(data.nodePositions || {}));
+          const overlap   = Object.keys(state.issues).filter(k => savedKeys.has(k)).length;
+          if (overlap >= Math.min(3, savedKeys.size)) {
+            applySession(data);
+            const badge = document.getElementById('autosave-badge');
+            badge.textContent = 'Restored ' + new Date(data.savedAt).toLocaleDateString();
+            badge.style.display = '';
+          }
+        }
+      } catch (e) { /* corrupted localStorage — skip */ }
+      // Persist state after first load so the linked file captures the CSV text
+      scheduleAutoSave();
+    }
+
+    // Position per-objective buttons after the fit animation completes
+    setTimeout(updateObjectiveButtons, 800);
+  });
+}
+
+// ── Objective group membership (kept live as edges change) ─────────────────
+function rebuildObjectiveGroups() {
+  const activeCSV    = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+  const allEdges     = [...activeCSV, ...state.newDeps];
+  const objectives   = Object.values(state.issues).filter(i => i.type === 'Objective');
+  const objectiveSet = new Set(objectives.map(o => o.key));
+  const groups       = {};
+  const assigned     = new Set();
+
+  objectives.forEach(o => { groups[o.key] = []; });
+
+  allEdges.forEach(e => {
+    const fObj = objectiveSet.has(e.from);
+    const tObj = objectiveSet.has(e.to);
+    if (fObj && !tObj && state.issues[e.to]  && !assigned.has(e.to)) {
+      groups[e.from].push(e.to);  assigned.add(e.to);
+    } else if (tObj && !fObj && state.issues[e.from] && !assigned.has(e.from)) {
+      groups[e.to].push(e.from);  assigned.add(e.from);
+    }
+  });
+
+  state.objectiveGroups = groups;
+  syncCollapseState();
+}
+
+// ── Hierarchical layout ────────────────────────────────────────────────────
+function separateIsolatedNodes() {
+  const activeCSV = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+  const allEdges  = [...activeCSV, ...state.newDeps];
+
+  // ── 1. Build objective → children groups ──────────────────────────────
+  const objectives = Object.values(state.issues)
+    .filter(i => i.type === 'Objective')
+    .sort((a, b) => a.key.localeCompare(b.key));
+
+  const objectiveSet = new Set(objectives.map(o => o.key));
+
+  rebuildObjectiveGroups();
+  const { objectiveGroups: groups } = state;
+  const assigned = new Set(Object.values(groups).flat());
+
+  // ── 2. Layout constants ────────────────────────────────────────────────
+  const NODE_W       = 230;   // approx node width
+  const NODE_H       = 80;    // approx node height (2-line label)
+  const CHILD_COLS   = 2;     // children side-by-side per row
+  const COL_W        = 250;   // column width for children
+  const ROW_H        = 88;    // row height for children
+  const GROUP_GAP    = 140;   // horizontal gap between objective groups
+  const OBJ_Y        = 0;
+  const CHILD_Y0     = NODE_H + 60;
+
+  function gWidth(n) { return Math.max(NODE_W, Math.min(n, CHILD_COLS) * COL_W); }
+  function gHeight(n) { return n ? CHILD_Y0 + Math.ceil(n / CHILD_COLS) * ROW_H : NODE_H; }
+
+  // ── 3. Clear stale label nodes ─────────────────────────────────────────
+  visNodes.get()
+    .filter(n => String(n.id).startsWith('__label_') || n.id === '__unlinked_label__')
+    .forEach(n => visNodes.remove(n.id));
+
+  const updates = [];
+  let curX = 0;
+  let maxY = NODE_H;
+
+  // ── 4. Position each objective group ──────────────────────────────────
+  objectives.forEach(obj => {
+    const children = groups[obj.key] || [];
+    const gw = gWidth(children.length);
+    const gh = gHeight(children.length);
+    const cx = curX + gw / 2;  // center X of this group
+
+    // Objective at top-center
+    updates.push({ id: obj.key, x: cx, y: OBJ_Y });
+
+    // Children in a CHILD_COLS-wide grid below
+    children.forEach((cid, i) => {
+      const col = i % CHILD_COLS;
+      const row = Math.floor(i / CHILD_COLS);
+      // Offset so the grid is centered under the Objective
+      const totalRowW = Math.min(children.length, CHILD_COLS) * COL_W;
+      const offsetX   = (col + 0.5) * COL_W - totalRowW / 2;
+      updates.push({
+        id: cid,
+        x: cx + offsetX,
+        y: CHILD_Y0 + row * ROW_H,
+      });
+    });
+
+    maxY  = Math.max(maxY, OBJ_Y + gh);
+    curX += gw + GROUP_GAP;
+  });
+
+  // ── 5. Remaining nodes (not an Objective, not assigned to a group) ─────
+  const ungrouped = Object.keys(state.issues).filter(
+    id => !objectiveSet.has(id) && !assigned.has(id)
+  );
+
+  // Total width spanned by objective groups (subtract the trailing gap)
+  const layoutW   = objectives.length ? Math.max(curX - GROUP_GAP, NODE_W) : 900;
+  const midX      = layoutW / 2;
+  const unlinkedY = maxY + 220;
+  const uCols     = Math.max(3, Math.floor(layoutW / NODE_W));
+
+  ungrouped.forEach((id, i) => {
+    updates.push({
+      id,
+      x: midX - ((uCols - 1) * NODE_W) / 2 + (i % uCols) * NODE_W,
+      y: unlinkedY + Math.floor(i / uCols) * 82,
+    });
+  });
+
+  visNodes.update(updates);
+
+  // Unlinked section label
+  if (ungrouped.length) {
+    visNodes.add({
+      id: '__unlinked_label__',
+      label: `Unlinked Issues  (${ungrouped.length})`,
+      x: midX, y: unlinkedY - 90,
+      fixed: { x: true, y: true }, physics: false, shape: 'text',
+      font:  { color: '#94a3b8', size: 13, bold: true },
+      color: { background: 'rgba(0,0,0,0)', border: 'rgba(0,0,0,0)',
+               highlight: { background: 'rgba(0,0,0,0)', border: 'rgba(0,0,0,0)' } },
+      selectable: false, chosen: false, borderWidth: 0,
+    });
+  }
+
+  setTimeout(() => network.fit({ animation: { duration: 700, easingFunction: 'easeInOutQuad' } }), 50);
+}
+
+// ── Add-dependency mode ────────────────────────────────────────────────────
+function setAddingEdge(on) {
+  state.addingEdge = on;
+  const btn  = document.getElementById('add-dep-btn');
+  const hint = document.getElementById('add-dep-hint');
+
+  if (on) {
+    network.addEdgeMode();
+    btn.className   = 'btn btn-active';
+    btn.textContent = 'Stop Adding Dependencies';
+    hint.style.display = 'block';
+  } else {
+    network.disableEditMode();
+    btn.className   = 'btn btn-secondary';
+    btn.textContent = '+ Add Dependency';
+    hint.style.display = 'none';
+  }
+}
+
+// ── Context menu ──────────────────────────────────────────────────────────
+function showCtxMenu(x, y, items) {
+  const menu = document.getElementById('ctx-menu');
+  menu.innerHTML = items.map(item => {
+    if (item.sep) return `<div class="ctx-sep"></div>`;
+    if (!item.action) return `<div class="ctx-label">${esc(item.label)}</div>`;
+    const cls = item.danger ? 'ctx-item danger' : 'ctx-item';
+    return `<div class="${cls}" data-action="${esc(item.label)}">${esc(item.label)}</div>`;
+  }).join('');
+
+  // Wire up click handlers
+  const actionItems = items.filter(i => i.action);
+  menu.querySelectorAll('.ctx-item').forEach((el, i) => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      hideCtxMenu();
+      actionItems[i].action();
+    });
+  });
+
+  menu.style.display = 'block';
+  // Position within viewport
+  const vw = window.innerWidth, vh = window.innerHeight;
+  menu.style.left = '0'; menu.style.top = '0'; // reset to measure
+  const { width, height } = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, vw - width  - 8) + 'px';
+  menu.style.top  = Math.min(y, vh - height - 8) + 'px';
+}
+
+function hideCtxMenu() {
+  document.getElementById('ctx-menu').style.display = 'none';
+}
+
+document.addEventListener('click', hideCtxMenu);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideCtxMenu(); });
+
+// ── Edge mutation ──────────────────────────────────────────────────────────
+window.removeEdge = function(id) {
+  const isCsv  = state.csvEdges.some(e => e.id === id);
+  const isUser = state.newDeps.some(e => e.id === id);
+  if (!isCsv && !isUser) return;
+  if (isCsv)  state.removedEdgeIds.add(id);
+  if (isUser) state.newDeps = state.newDeps.filter(e => e.id !== id);
+  if (visEdges.get(id)) visEdges.remove(id);
+  rebuildObjectiveGroups();
+  updateChangesTab();
+  renderSidebar();
+  scheduleAutoSave();
+};
+
+function reverseEdge(id) {
+  const visEdge = visEdges.get(id);
+  if (!visEdge) return;
+  const csvEdge  = state.csvEdges.find(e => e.id === id);
+  const userEdge = state.newDeps.find(e => e.id === id);
+  if (csvEdge)  state.removedEdgeIds.add(id);
+  if (userEdge) state.newDeps = state.newDeps.filter(e => e.id !== id);
+  visEdges.remove(id);
+  const newId = `ue${Date.now()}`;
+  const rev   = { id: newId, from: visEdge.to, to: visEdge.from, type: 'blocks', source: 'user' };
+  state.newDeps.push(rev);
+  visEdges.add(makeVisEdge(rev));
+  rebuildObjectiveGroups();
+  updateChangesTab();
+  renderSidebar();
+  scheduleAutoSave();
+}
+
+window.undoRemove = function(id) {
+  state.removedEdgeIds.delete(id);
+  const csvEdge = state.csvEdges.find(e => e.id === id);
+  if (csvEdge && csvEdge.type !== 'relates') visEdges.add(makeVisEdge(csvEdge));
+  rebuildObjectiveGroups();
+  updateChangesTab();
+  renderSidebar();
+  scheduleAutoSave();
+};
+
+// ── Sidebar ────────────────────────────────────────────────────────────────
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  renderSidebar();
+}
+
+function updateChangesTab() {
+  const total = state.newDeps.length + state.removedEdgeIds.size;
+  const el = document.getElementById('changes-tab');
+  el.textContent = total ? `Changes (${total})` : 'Changes';
+}
+
+function renderSidebar() {
+  const panel = document.getElementById('panel');
+  panel.innerHTML = state.activeTab === 'issue'
+    ? (state.selectedNode ? renderIssue(state.selectedNode) : '<div class="empty">Click an issue to see details</div>')
+    : renderChanges();
+}
+
+function renderIssue(key) {
+  const issue = state.issues[key];
+  if (!issue) return '<div class="empty">Issue not found</div>';
+
+  const activeCSV = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+  const allEdges  = [...activeCSV, ...state.newDeps];
+
+  // Collect edges, deduped by the other endpoint
+  const seenOut = new Set(), seenIn = new Set();
+  const blockEdges    = allEdges.filter(e => e.from === key && !seenOut.has(e.to)    && seenOut.add(e.to));
+  const blockedByEdges = allEdges.filter(e => e.to  === key && !seenIn.has(e.from)   && seenIn.add(e.from));
+  const blocks    = blockEdges.map(e => e.to);
+  const blockedBy = blockedByEdges.map(e => e.from);
+
+  const c  = typeColor(issue.type);
+  const sc = statusColor(issue.status);
+
+  let html = `
+    <div class="d-key">${esc(issue.key)}</div>
+    <div class="d-summary">${esc(issue.summary)}</div>
+    <div class="d-grid">
+      <div class="d-field">
+        <label>Type</label>
+        <span><span class="badge" style="background:${c.border};color:${c.font}">${esc(issue.type) || '—'}</span></span>
+      </div>
+      <div class="d-field">
+        <label>Status</label>
+        <span><span class="badge" style="background:${sc}22;color:${sc};border:1px solid ${sc}55">${esc(issue.status) || '—'}</span></span>
+      </div>
+      <div class="d-field">
+        <label>Priority</label>
+        <span>${esc(issue.priority) || '—'}</span>
+      </div>
+      <div class="d-field">
+        <label>Story Points</label>
+        <span>${esc(issue.storyPoints) || '—'}</span>
+      </div>
+      <div class="d-field">
+        <label>Sprint</label>
+        <span>${esc(trunc(issue.sprint, 22)) || '—'}</span>
+      </div>
+      <div class="d-field">
+        <label>Assignee</label>
+        <span>${esc(trunc(issue.assignee, 20)) || '—'}</span>
+      </div>
+    </div>`;
+
+  if (issue.parentKey) {
+    const p = state.issues[issue.parentKey];
+    html += `
+      <div class="d-section">
+        <h4>Parent</h4>
+        <div class="link-chip" onclick="focusNode(${JSON.stringify(issue.parentKey)})">
+          <span class="lk">${esc(issue.parentKey)}</span>
+          <span class="ls">${esc(trunc(p ? p.summary : issue.parentSummary, 36))}</span>
+        </div>
+      </div>`;
+  }
+
+  if (blockedBy.length) {
+    html += `<div class="d-section"><h4>Blocked By (${blockedBy.length})</h4>` +
+      blockedByEdges.map(e => chipHtml(e.from, e.id)).join('') + '</div>';
+  }
+
+  if (blocks.length) {
+    html += `<div class="d-section"><h4>Blocks (${blocks.length})</h4>` +
+      blockEdges.map(e => chipHtml(e.to, e.id)).join('') + '</div>';
+  }
+
+  return html;
+}
+
+function chipHtml(key, edgeId) {
+  const i = state.issues[key];
+  const removeBtn = edgeId
+    ? `<button class="chip-remove" onclick="event.stopPropagation();removeEdge(${JSON.stringify(edgeId)})" title="Remove dependency">✕</button>`
+    : '';
+  return `<div class="link-chip" onclick="focusNode(${JSON.stringify(key)})">
+    <span class="lk">${esc(key)}</span>
+    <span class="ls">${esc(i ? trunc(i.summary, 24) : '(not in export)')}</span>
+    ${removeBtn}
+  </div>`;
+}
+
+function renderChanges() {
+  const adds    = state.newDeps;
+  const removes = state.csvEdges.filter(e => state.removedEdgeIds.has(e.id));
+
+  if (!adds.length && !removes.length) {
+    return `<div class="empty">No changes yet.<br><br>
+      <b>Right-click</b> any dependency line<br>to remove or reverse it.<br><br>
+      <b>Right-click</b> an issue or use<br><b>+ Add Dependency</b> to create links.</div>`;
+  }
+
+  let html = '';
+
+  if (removes.length) {
+    html += `<div class="change-banner" style="border-color:#7f1d1d;background:rgba(220,38,38,0.07)">
+      <h4 style="color:#f87171">Removed (${removes.length})</h4>
+      ${removes.map(d => `
+        <div class="dep-row">
+          <span><b>${esc(d.from)}</b> → <b>${esc(d.to)}</b></span>
+          <button class="dep-remove" onclick="undoRemove(${JSON.stringify(d.id)})" title="Undo">↩</button>
+        </div>`).join('')}
+    </div>`;
+  }
+
+  if (adds.length) {
+    html += `<div class="change-banner">
+      <h4>Added (${adds.length})</h4>
+      ${adds.map(d => `
+        <div class="dep-row">
+          <span><b>${esc(d.from)}</b> → <b>${esc(d.to)}</b></span>
+          <button class="dep-remove" onclick="removeEdge(${JSON.stringify(d.id)})" title="Undo">↩</button>
+        </div>`).join('')}
+    </div>`;
+  }
+
+  html += `<div class="section-label" style="margin-top:12px">Jira Changes Required</div>`;
+
+  removes.forEach(d => {
+    const lt = d.type === 'relates' ? 'relates to' : 'blocks';
+    html += `<div class="jira-cmd">
+      <div class="jc-issue">Open ${esc(d.from)}</div>
+      <div class="jc-action" style="color:#f87171">Remove link: ${lt} → ${esc(d.to)}</div>
+      <div class="jc-note">Issue detail → Link issue → find "${lt} ${esc(d.to)}" → Remove</div>
+    </div>`;
+  });
+
+  adds.forEach(d => {
+    const lt    = d.type === 'relates' ? 'relates to' : 'blocks';
+    const ltCap = d.type === 'relates' ? 'Relates'    : 'Blocks';
+    html += `<div class="jira-cmd">
+      <div class="jc-issue">Open ${esc(d.from)}</div>
+      <div class="jc-action">Add link: ${lt} → ${esc(d.to)}</div>
+      <div class="jc-note">Issue detail → Link issue → ${ltCap} → type ${esc(d.to)}</div>
+    </div>`;
+  });
+
+  return html;
+}
+
+// ── Global helpers (called from inline onclick) ────────────────────────────
+window.focusNode = key => {
+  if (!network) return;
+  network.selectNodes([key]);
+  network.focus(key, { scale: 1.3, animation: { duration: 600, easingFunction: 'easeInOutQuad' } });
+  state.selectedNode = key;
+  if (state.activeTab !== 'issue') switchTab('issue');
+  renderSidebar();
+};
+
+
+// ── Session persistence ────────────────────────────────────────────────────
+const SESSION_KEY = 'jira-planner-v1';
+const CSV_KEY     = 'jira-planner-csv-v1';
+
+function buildSessionData() {
+  const positions = {};
+  if (network) {
+    // Temporarily unhide children of collapsed objectives so getPositions()
+    // returns their current coordinates. DataSet writes are synchronous; the
+    // canvas redraw is deferred via requestAnimationFrame, so no flicker occurs.
+    const temporarilyShown = [];
+    [...state.collapsedObjectives].forEach(objKey => {
+      (state.objectiveGroups[objKey] || []).forEach(id => {
+        const node = visNodes.get(id);
+        if (node && node.hidden) { temporarilyShown.push(id); visNodes.update([{ id, hidden: false }]); }
+      });
+    });
+
+    Object.entries(network.getPositions()).forEach(([id, pos]) => {
+      if (state.issues[id]) positions[id] = { x: Math.round(pos.x), y: Math.round(pos.y) };
+    });
+
+    if (temporarilyShown.length) visNodes.update(temporarilyShown.map(id => ({ id, hidden: true })));
+  }
+  return {
+    version:      1,
+    savedAt:      new Date().toISOString(),
+    issueCount:   Object.keys(state.issues).length,
+    // Store removed edges as from/to tuples so they survive CSV re-exports
+    removedEdges: state.csvEdges
+      .filter(e => state.removedEdgeIds.has(e.id))
+      .map(e => ({ from: e.from, to: e.to, type: e.type })),
+    // Added edges already carry from/to/type
+    addedEdges:   state.newDeps.map(e => ({ from: e.from, to: e.to, type: e.type })),
+    nodePositions: positions,
+    collapsedObjectives: [...state.collapsedObjectives],
+    rankOverrides: state.rankOverrides,
+  };
+}
+
+function applySession(data) {
+  if (!data || !network) return;
+
+  // Reset collapse state so incoming collapsed list is applied exactly,
+  // without inheriting stale state from a prior applySession call.
+  [...state.collapsedObjectives].forEach(objKey => {
+    const children = state.objectiveGroups[objKey] || [];
+    if (children.length) visNodes.update(children.map(id => ({ id, hidden: false })));
+  });
+  state.collapsedObjectives.clear();
+
+  // ── Restore removed edges (match by from→to since IDs can change) ───────
+  if (data.removedEdges) {
+    data.removedEdges.forEach(saved => {
+      const csvEdge = state.csvEdges.find(e => e.from === saved.from && e.to === saved.to);
+      if (csvEdge && visEdges.get(csvEdge.id)) {
+        state.removedEdgeIds.add(csvEdge.id);
+        visEdges.remove(csvEdge.id);
+      }
+    });
+  }
+
+  // ── Restore added edges (skip duplicates) ──────────────────────────────
+  if (data.addedEdges) {
+    const existingKeys = new Set(
+      [...state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id)), ...state.newDeps]
+        .map(e => `${e.from}→${e.to}`)
+    );
+    data.addedEdges.forEach((saved, idx) => {
+      if (!state.issues[saved.from] || !state.issues[saved.to]) return;
+      const key = `${saved.from}→${saved.to}`;
+      if (existingKeys.has(key)) return;
+      existingKeys.add(key);
+      const edge = { id: `sr${idx}_${Date.now()}`, from: saved.from, to: saved.to, type: saved.type || 'blocks', source: 'user' };
+      state.newDeps.push(edge);
+      // 'relates' edges drive grouping only — never render them as visible arrows
+      if (edge.type !== 'relates') visEdges.add(makeVisEdge(edge));
+    });
+  }
+
+  // Rebuild objective→child membership so restored 'relates' edges are reflected
+  // in state.objectiveGroups before collapse state is applied and before the user
+  // can drag objectives (stale groups would leave user-added children behind).
+  rebuildObjectiveGroups();
+
+  // ── Restore rank overrides (visual-only node updates, no position change) ─
+  if (data.rankOverrides) {
+    state.rankOverrides = data.rankOverrides;
+    Object.keys(state.rankOverrides).forEach(k => {
+      const i = state.issues[k];
+      if (i && visNodes) visNodes.update([makeVisNode(i)]);
+    });
+  }
+
+  // ── Restore collapsed objectives ─────────────────────────────────────────
+  if (Array.isArray(data.collapsedObjectives)) {
+    data.collapsedObjectives.forEach(objKey => {
+      if (state.issues[objKey]) collapseObjective(objKey);
+    });
+  }
+
+  // ── Restore node positions LAST so no preceding node mutation can
+  //    overwrite them. All nodes (including hidden children of collapsed
+  //    objectives) are updated; vis.js DataSet preserves position in the
+  //    DataSet even for hidden nodes, so they re-appear at the right spot
+  //    when expanded.
+  if (data.nodePositions) {
+    const posUpdates = Object.entries(data.nodePositions)
+      .filter(([id]) => state.issues[id] && visNodes.get(id))
+      .map(([id, p]) => ({ id, x: p.x, y: p.y }));
+    if (posUpdates.length) visNodes.update(posUpdates);
+  }
+
+  updateChangesTab();
+  renderSidebar();
+  setTimeout(() => network.fit({ animation: { duration: 600, easingFunction: 'easeInOutQuad' } }), 50);
+}
+
+// Auto-save (debounced, 1.5 s after last change)
+let _saveTimer = null;
+function scheduleAutoSave() {
+  clearTimeout(_saveTimer);
+  _saveTimer = setTimeout(() => {
+    if (!Object.keys(state.issues).length) return;
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(buildSessionData()));
+      const badge = document.getElementById('autosave-badge');
+      badge.textContent = 'Saved ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      badge.style.display = '';
+    } catch (e) { /* localStorage full/disabled — silently skip */ }
+    writeToFile(); // async fire-and-forget to linked save file
+  }, 1500);
+}
+
+function exportWork() {
+  const data = buildSessionData();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = Object.assign(document.createElement('a'), {
+    href: url,
+    download: `jira-plan-${data.savedAt.slice(0,10)}.json`,
+  });
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importWork(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (!data.version) throw new Error('Not a valid Jira Planner save file.');
+      applySession(data);
+    } catch (err) {
+      alert('Could not load save file: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+// ── File System Access API persistence (Chrome / Edge only) ───────────────
+// Saves the full session (CSV text + graph state) to a real file on the
+// user's computer. Survives browser cache/localStorage clears.
+const FS_SUPPORTED = typeof window !== 'undefined' && 'showSaveFilePicker' in window;
+let fsHandle          = null;   // FileSystemFileHandle when a file is linked
+let fsNeedsPermission = false;  // true when handle exists but needs a user gesture
+
+const IDB_DB    = 'jira-planner-fs';
+const IDB_STORE = 'handles';
+const IDB_KEY   = 'save-file';
+
+function idbOpen() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open(IDB_DB, 1);
+    req.onupgradeneeded = e => e.target.result.createObjectStore(IDB_STORE);
+    req.onsuccess       = e => res(e.target.result);
+    req.onerror         = e => rej(e.target.error);
+  });
+}
+async function idbGet(key) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const r  = tx.objectStore(IDB_STORE).get(key);
+    r.onsuccess = e => res(e.target.result);
+    r.onerror   = e => rej(e.target.error);
+  });
+}
+async function idbPut(key, value) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    const r  = tx.objectStore(IDB_STORE).put(value, key);
+    r.onsuccess = () => res();
+    r.onerror   = e => rej(e.target.error);
+  });
+}
+async function idbDelete(key) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    const r  = tx.objectStore(IDB_STORE).delete(key);
+    r.onsuccess = () => res();
+    r.onerror   = e => rej(e.target.error);
+  });
+}
+
+function buildFileData() {
+  return {
+    version: 2,
+    savedAt: new Date().toISOString(),
+    csvText: state.csvText || localStorage.getItem(CSV_KEY) || '',
+    session: buildSessionData(),
+  };
+}
+
+async function writeToFile() {
+  if (!fsHandle || fsNeedsPermission) return;
+  if (!state.csvText && !Object.keys(state.issues).length) return;
+  try {
+    const writable = await fsHandle.createWritable();
+    await writable.write(JSON.stringify(buildFileData(), null, 2));
+    await writable.close();
+  } catch (e) {
+    if (e.name === 'NotAllowedError') { fsNeedsPermission = true; updateFsUI(); }
+  }
+}
+
+// Read the linked file and restore its CSV + session into the app.
+// Returns: true (fully restored), 'needs-csv' (session stashed, needs CSV upload),
+//          'empty' (file has no content yet), or false (unreadable/invalid).
+async function readAndRestoreFromHandle(handle) {
+  const file = await handle.getFile();
+  if (file.size === 0) return 'empty';
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (e) { return false; }
+  if (!data.version) return false;
+
+  if (data.version === 2 && data.csvText) {
+    // Full save file — can restore CSV + graph state from scratch
+    if (data.session) {
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify(data.session)); } catch (_) {}
+    }
+    processCSVText(data.csvText, { silent: true });
+    return true;
+  }
+
+  // Version 1 (Export Work file) or version 2 without csvText — session data only.
+  const sessionData = data.version === 1 ? data : data.session;
+  if (!sessionData) return false;
+
+  if (network && Object.keys(state.issues).length) {
+    // Graph already loaded — apply session directly
+    applySession(sessionData);
+    return true;
+  }
+
+  // No graph loaded yet: stash session in localStorage so stabilizationIterationsDone
+  // picks it up automatically after the user uploads their CSV.
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessionData)); } catch (_) {}
+  return 'needs-csv';
+}
+
+function updateFsUI() {
+  if (!FS_SUPPORTED) return;
+  const btn  = document.getElementById('fs-link-btn');
+  const ind  = document.getElementById('fs-indicator');
+  const hint = document.getElementById('fs-restore-hint');
+  if (!fsHandle) {
+    btn.textContent = '🔗 Link Save File';
+    btn.style.display = '';
+    ind.style.display = 'none';
+    // Show the restore hint on the upload screen so cache-cleared users
+    // know they can recover without re-uploading their CSV
+    if (hint) hint.style.display = '';
+  } else if (fsNeedsPermission) {
+    btn.textContent = '↺ Restore session';
+    btn.style.display = '';
+    ind.style.display = 'none';
+    if (hint) hint.style.display = '';
+  } else {
+    btn.style.display = 'none';
+    ind.textContent   = '💾 ' + fsHandle.name;
+    ind.style.display = '';
+    if (hint) hint.style.display = 'none';
+  }
+}
+
+async function linkSaveFile() {
+  if (!FS_SUPPORTED) { alert('File-based persistence requires Chrome or Edge.'); return; }
+  try {
+    const handle = await window.showSaveFilePicker({
+      suggestedName: 'jira-session.json',
+      types: [{ description: 'Jira Planner Save', accept: { 'application/json': ['.json'] } }],
+    });
+    // Read existing content before any write — restores data if user re-picked their old file
+    let restored = false;
+    try { restored = await readAndRestoreFromHandle(handle); } catch (_) {}
+    fsHandle = handle;
+    fsNeedsPermission = false;
+    await idbPut(IDB_KEY, handle);
+    updateFsUI();
+    if (restored !== true) await writeToFile(); // new or empty file — write current state
+  } catch (e) {
+    if (e.name !== 'AbortError') console.error('File link error:', e);
+  }
+}
+
+// Used by the restore hint on the upload screen — opens an existing save file
+// rather than creating a new one, then restores its contents.
+async function openSaveFile() {
+  if (!FS_SUPPORTED) return;
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      types: [{ description: 'Jira Planner Save', accept: { 'application/json': ['.json'] } }],
+      multiple: false,
+    });
+    // Request write access (needed for future auto-saves) while user gesture is still active
+    const perm = await handle.requestPermission({ mode: 'readwrite' });
+    const restored = await readAndRestoreFromHandle(handle);
+    if (restored === false) {
+      alert('This file could not be read. Make sure you selected a Jira Planner save file (.json).');
+      return;
+    }
+    // Link the file — auto-saves will write full content going forward
+    fsHandle = handle;
+    fsNeedsPermission = perm !== 'granted';
+    await idbPut(IDB_KEY, handle);
+    updateFsUI();
+    if (restored === 'empty' || restored === 'needs-csv') {
+      const msg = restored === 'empty'
+        ? 'This file is empty — it was created before any data was saved to it.'
+        : 'Your layout and edges were found in this file, but it has no CSV snapshot.';
+      alert(msg + '\n\nUpload your Jira CSV and your work will be saved to this file going forward. If you had edges and positions saved, they\'ll be restored automatically after upload.');
+    } else if (perm === 'granted') {
+      scheduleAutoSave();
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') console.error('File open error:', e);
+  }
+}
+
+async function requestFsPermission() {
+  if (!fsHandle) return;
+  try {
+    const perm = await fsHandle.requestPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      fsNeedsPermission = false;
+      try { await readAndRestoreFromHandle(fsHandle); } catch (_) {}
+      updateFsUI();
+    } else {
+      fsHandle = null;
+      try { await idbDelete(IDB_KEY); } catch (_) {}
+      updateFsUI();
+    }
+  } catch (e) { fsHandle = null; updateFsUI(); }
+}
+
+// Called on startup. Checks IndexedDB for a stored handle and restores if permission allows.
+// Returns true if graph loading was started from the file.
+async function tryFsRestore() {
+  if (!FS_SUPPORTED) return false;
+  try {
+    const handle = await idbGet(IDB_KEY);
+    if (!handle) return false;
+    const perm = await handle.queryPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      fsHandle = handle;
+      fsNeedsPermission = false;
+      try {
+        const ok = await readAndRestoreFromHandle(handle);
+        updateFsUI();
+        return ok;
+      } catch (_) { updateFsUI(); return false; }
+    } else if (perm === 'prompt') {
+      fsHandle = handle;
+      fsNeedsPermission = true;
+      updateFsUI();
+      return false; // needs user gesture; localStorage fallback will run
+    } else {
+      try { await idbDelete(IDB_KEY); } catch (_) {}
+      return false;
+    }
+  } catch (e) { return false; }
+}
+
+// ── File loading ───────────────────────────────────────────────────────────
+// Core CSV processing — accepts raw text directly so it can be called both
+// from a FileReader callback and from the auto-restore path on startup.
+// Pass { silent: true } to suppress alerts when auto-restoring.
+function processCSVText(text, { silent = false } = {}) {
+  let parsed;
+  try   { parsed = parseCSV(text); }
+  catch (err) {
+    if (!silent) alert('Failed to parse CSV: ' + err.message);
+    else localStorage.removeItem(CSV_KEY);
+    return;
+  }
+
+  // Drop closed/completed issues before anything else touches the data
+  Object.keys(parsed.issues).forEach(key => {
+    if (PQ_DONE_STATUSES.has(parsed.issues[key].status)) delete parsed.issues[key];
+  });
+  const keptKeys = new Set(Object.keys(parsed.issues));
+  parsed.edges = parsed.edges.filter(e => keptKeys.has(e.from) && keptKeys.has(e.to));
+
+  const count = Object.keys(parsed.issues).length;
+  if (!count) {
+    if (!silent) alert('No issues found. Please upload a valid Jira CSV export.');
+    else localStorage.removeItem(CSV_KEY);
+    return;
+  }
+
+  // Keep raw text in state so file-based persistence can include it
+  state.csvText = text;
+
+  // Persist raw CSV text so the next page load can skip the upload step
+  try { localStorage.setItem(CSV_KEY, text); } catch (e) { /* storage full — skip */ }
+
+  // On reload: carry forward the relationships and positions established in
+  // the visualizer instead of using the new CSV's Jira link fields.
+  // On first load there is nothing to carry forward so CSV data is used normally.
+  const isReload = !!(network && Object.keys(state.issues).length);
+  const oldIssueKeys = isReload ? new Set(Object.keys(state.issues)) : new Set();
+  let edgesToUse = parsed.edges;
+  if (isReload) {
+    const newKeys   = new Set(Object.keys(parsed.issues));
+    const activeCSV = state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id));
+    const seen      = new Set();
+    edgesToUse = [...activeCSV, ...state.newDeps]
+      .filter(e => newKeys.has(e.from) && newKeys.has(e.to))
+      .filter(e => { const k = `${e.from}→${e.to}`; if (seen.has(k)) return false; seen.add(k); return true; })
+      .map((e, i) => ({ id: `re${i}`, from: e.from, to: e.to, type: e.type, source: 'csv' }));
+
+    // Capture current node positions (handles hidden children of collapsed
+    // objectives) to restore after the new graph stabilises.
+    const snap = buildSessionData();
+    _carryPositions = {};
+    Object.entries(snap.nodePositions || {}).forEach(([id, pos]) => {
+      if (newKeys.has(id)) _carryPositions[id] = pos;
+    });
+    if (!Object.keys(_carryPositions).length) _carryPositions = null;
+  }
+
+  state.issues              = parsed.issues;
+  state.csvEdges            = edgesToUse;
+  state.newDeps             = [];
+  state.removedEdgeIds      = new Set();
+  state.collapsedObjectives = new Set();
+  state.rankOverrides       = {};
+  state.newIssueKeys        = isReload
+                                ? new Set(Object.keys(parsed.issues).filter(k => !oldIssueKeys.has(k)))
+                                : new Set();
+  state.selectedNode        = null;
+
+  document.getElementById('upload-screen').style.display = 'none';
+  document.getElementById('main').classList.add('visible');
+  document.getElementById('add-dep-btn').style.display  = '';
+  document.getElementById('fit-btn').style.display      = '';
+  document.getElementById('collapse-btn').style.display = '';
+  document.getElementById('session-sep').style.display        = '';
+  document.getElementById('export-btn').style.display         = '';
+  document.getElementById('import-btn').style.display         = '';
+  document.getElementById('pq-sep').style.display             = '';
+  document.getElementById('priority-queue-btn').style.display = '';
+  document.getElementById('obj-checker-btn').style.display    = '';
+  // Close priority queue panel if open when loading a new CSV
+  if (pqState.open) pqClose();
+  document.getElementById('issue-count').textContent   =
+    `${count} issues · ${edgesToUse.filter(e => e.type !== 'relates').length} dependencies`;
+
+  buildGraph(parsed.issues, edgesToUse);
+  renderSidebar();
+  updateChangesTab();
+}
+
+function loadFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => processCSVText(e.target.result);
+  reader.readAsText(file);
+}
+
+// ── Event listeners ────────────────────────────────────────────────────────
+document.getElementById('upload-btn').addEventListener('click', () =>
+  document.getElementById('file-input').click());
+
+document.getElementById('file-input').addEventListener('change', e =>
+  loadFile(e.target.files[0]));
+
+const dropZone = document.getElementById('drop-zone');
+dropZone.addEventListener('click',     () => document.getElementById('file-input').click());
+dropZone.addEventListener('dragover',  e  => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', ()  => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop',      e  => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  loadFile(e.dataTransfer.files[0]);
+});
+
+document.getElementById('add-dep-btn').addEventListener('click', () =>
+  setAddingEdge(!state.addingEdge));
+
+document.getElementById('fit-btn').addEventListener('click', () =>
+  network && network.fit({ animation: { duration: 600, easingFunction: 'easeInOutQuad' } }));
+
+document.getElementById('collapse-btn').addEventListener('click', () => {
+  const objs = Object.values(state.issues).filter(i => i.type === 'Objective');
+  const allCollapsed = objs.length > 0 && objs.every(o => state.collapsedObjectives.has(o.key));
+  if (allCollapsed) objs.forEach(o => expandObjective(o.key));
+  else              objs.forEach(o => collapseObjective(o.key));
+  updateCollapseBtn();
+});
+
+document.getElementById('fs-link-btn').addEventListener('click', () => {
+  if (fsHandle && fsNeedsPermission) requestFsPermission();
+  else linkSaveFile();
+});
+document.getElementById('fs-indicator').addEventListener('click', linkSaveFile);
+
+document.getElementById('export-btn').addEventListener('click', exportWork);
+
+document.getElementById('import-btn').addEventListener('click', () =>
+  document.getElementById('session-input').click());
+
+document.getElementById('session-input').addEventListener('change', e => {
+  if (e.target.files[0]) {
+    if (!network) { alert('Please upload your CSV first, then import your saved work.'); return; }
+    importWork(e.target.files[0]);
+    e.target.value = ''; // reset so the same file can be re-imported
+  }
+});
+
+document.querySelectorAll('.tab').forEach(tab =>
+  tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
+
+// ══════════════════════════════════════════════════════════════════════════════
+// PRIORITY QUEUE VIEW
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Priority Queue state ────────────────────────────────────────────────────
+const pqState = {
+  open:            false,
+  hideDone:        true,
+  typeFilter:      new Set(),   // populated when panel opens
+  priorityFilter:  new Set(['Critical', 'High', 'Medium', 'Low']),
+  expandedKeys:    new Set(),
+  collapsedGroups: new Set(),   // priority group keys that are collapsed
+};
+
+const PQ_DONE_STATUSES = new Set(
+  ['Done', 'Closed', 'Resolved', 'Released', "Won't Do", 'Cancelled', 'Canceled']
+);
+
+// ── Priority helpers ─────────────────────────────────────────────────────────
+// Strip Jira's "N-" numeric prefix (e.g. "2-Critical" → "Critical") and
+// return the label exactly as Jira assigned it, with consistent capitalisation.
+function pqRawPriority(p) {
+  const stripped = String(p || '').trim().replace(/^\d+\s*[-–]\s*/, '');
+  // Normalise capitalisation to match the four known Jira labels exactly.
+  const lower = stripped.toLowerCase();
+  if (lower === 'critical') return 'Critical';
+  if (lower === 'high')     return 'High';
+  if (lower === 'medium')   return 'Medium';
+  if (lower === 'low')      return 'Low';
+  return stripped; // pass any other value through unchanged
+}
+
+function pqExplanation(item) {
+  const p      = item.rawPriority;
+  const total  = item.unblocksCount;            // transitive
+  const direct = item.directUnblocksKeys.length;
+  const b      = item.blockedByKeys.length;
+
+  let text;
+  if (total === 0) {
+    text = `This item has ${p} priority and does not unblock any other work items.`;
+  } else {
+    const indirect = total - direct;
+    const chain    = indirect > 0
+      ? ` (${direct} directly, ${indirect} more through the dependency chain)`
+      : ` directly`;
+    text = `This item has ${p} priority and unblocks ${total} work item${total > 1 ? 's' : ''}${chain}.`;
+  }
+  if (b > 0) text += ` It is currently blocked by ${b} other item${b > 1 ? 's' : ''} and cannot be started until ${b > 1 ? 'those are' : 'that is'} completed.`;
+  return text;
+}
+
+// ── Pure scoring function ────────────────────────────────────────────────────
+function computePriorityQueueItems() {
+  const activeEdges = [
+    ...state.csvEdges.filter(e => !state.removedEdgeIds.has(e.id) && e.type === 'blocks'),
+    ...state.newDeps.filter(e => e.type === 'blocks'),
+  ];
+
+  // Build unblocks/blockedBy maps
+  const unblocksMap  = {}, blockedByMap = {};
+  Object.keys(state.issues).forEach(k => { unblocksMap[k] = []; blockedByMap[k] = []; });
+  activeEdges.forEach(e => {
+    // A completed blocker is no longer blocking — treat as resolved
+    const fromIssue = state.issues[e.from];
+    if (fromIssue && PQ_DONE_STATUSES.has(fromIssue.status)) return;
+    if (unblocksMap[e.from]  !== undefined && state.issues[e.to])  unblocksMap[e.from].push(e.to);
+    if (blockedByMap[e.to]   !== undefined && state.issues[e.from]) blockedByMap[e.to].push(e.from);
+  });
+
+  // BFS from each node — count every transitively reachable item, regardless of priority.
+  const transitiveCount = {};
+  Object.keys(unblocksMap).forEach(start => {
+    const visited = new Set();
+    const queue   = [...unblocksMap[start]];
+    let count = 0;
+    while (queue.length) {
+      const k = queue.shift();
+      if (visited.has(k)) continue;
+      visited.add(k);
+      count++;
+      (unblocksMap[k] || []).forEach(next => { if (!visited.has(next)) queue.push(next); });
+    }
+    transitiveCount[start] = count;
+  });
+
+  return Object.values(state.issues)
+    .filter(i => i.type !== 'Objective')
+    .map(i => {
+      const rawPriority         = pqRawPriority(i.priority);
+      const directUnblocksKeys  = unblocksMap[i.key]  || [];
+      const blockedByKeys       = blockedByMap[i.key] || [];
+      const unblocksCount       = transitiveCount[i.key] || 0;
+      return { ...i, rawPriority, directUnblocksKeys, unblocksCount, blockedByKeys };
+    })
+    .sort((a, b) => b.unblocksCount - a.unblocksCount);
+}
+
+// ── Open / close ────────────────────────────────────────────────────────────
+function pqOpen() {
+  pqState.open = true;
+  // Seed type filter from current data (all types checked by default)
+  const types = new Set(
+    Object.values(state.issues).filter(i => i.type !== 'Objective').map(i => i.type)
+  );
+  pqState.typeFilter = new Set(types);
+  pqState.expandedKeys.clear();
+
+  document.getElementById('sidebar').style.display   = 'none';
+  document.getElementById('pq-panel').style.display  = 'flex';
+
+  pqBuildTypeChips(types);
+  // Sync priority chips to current filter state
+  document.querySelectorAll('#pq-prio-chips .pq-chip').forEach(chip => {
+    chip.classList.toggle('active', pqState.priorityFilter.has(chip.dataset.prio));
+  });
+  pqRender();
+}
+
+function pqClose() {
+  pqState.open = false;
+  document.getElementById('pq-panel').style.display = 'none';
+  document.getElementById('sidebar').style.display  = '';
+}
+
+// ── Type chip builder ───────────────────────────────────────────────────────
+function pqBuildTypeChips(types) {
+  const ORDER = ['Story', 'Task', 'Bug', 'Spike', 'Risk', 'Epic'];
+  const sorted = [...types].sort((a, b) => {
+    const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  const container = document.getElementById('pq-type-chips');
+  container.innerHTML = sorted.map(t =>
+    `<span class="pq-chip active" data-type="${esc(t)}">${esc(t)}</span>`
+  ).join('');
+  container.querySelectorAll('.pq-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const t = chip.dataset.type;
+      pqState.typeFilter.has(t) ? pqState.typeFilter.delete(t) : pqState.typeFilter.add(t);
+      chip.classList.toggle('active', pqState.typeFilter.has(t));
+      pqRender();
+    });
+  });
+}
+
+// ── Render ───────────────────────────────────────────────────────────────────
+const PQ_GROUPS = [
+  { key: 'Critical', dot: '#b91c1c' },
+  { key: 'High',     dot: '#ea580c' },
+  { key: 'Medium',   dot: '#d97706' },
+  { key: 'Low',      dot: '#94a3b8' },
+];
+
+const TYPE_TC = {
+  Story: { bg:'#dcfce7', bd:'#16a34a', txt:'#14532d' },
+  Task:  { bg:'#dbeafe', bd:'#2563eb', txt:'#1e3a8a' },
+  Bug:   { bg:'#fee2e2', bd:'#dc2626', txt:'#7f1d1d' },
+  Spike: { bg:'#fff7ed', bd:'#d97706', txt:'#7c2d12' },
+  Risk:  { bg:'#fef3c7', bd:'#d97706', txt:'#7c2d12' },
+  Epic:  { bg:'#f3e8ff', bd:'#7c3aed', txt:'#4c1d95' },
+};
+
+function pqPriorityIcon(rawPriority) {
+  // Critical = ^^^, High = ^^, Medium = ^, Low = v (upside-down ^)
+  const CFG = {
+    Critical: { char: '^', count: 3, cls: 'critical' },
+    High:     { char: '^', count: 2, cls: 'high' },
+    Medium:   { char: '^', count: 1, cls: 'medium' },
+    Low:      { char: 'v', count: 1, cls: 'low' },
+  };
+  const cfg = CFG[rawPriority];
+  if (!cfg) return '';
+  const spans = Array(cfg.count).fill(`<span>${cfg.char}</span>`).join('');
+  return `<div class="pq-prio-icon pq-prio-${cfg.cls}" title="${esc(rawPriority)} priority">${spans}</div>`;
+}
+
+function pqBuildRow(item, rank) {
+  const tc  = TYPE_TC[item.type] || { bg:'#f1f5f9', bd:'#64748b', txt:'#374151' };
+  const exp = pqState.expandedKeys.has(item.key);
+  const isOverridden   = !!state.rankOverrides[item.key];
+  const overrideReason = isOverridden ? state.rankOverrides[item.key].reason : '';
+  const isNew          = state.newIssueKeys.has(item.key);
+
+  const uCount = item.unblocksCount;
+  const uLabel = uCount === 0 ? 'Unblocks nothing'
+               : uCount === 1 ? 'Unblocks 1 item'
+               : `Unblocks ${uCount} items`;
+
+  const bkdBy = item.blockedByKeys.map(k => state.issues[k]).filter(Boolean);
+
+  const blockedHtml = bkdBy.length
+    ? `<span class="pq-blocked-badge">Blocked by ${bkdBy.length}</span>` : '';
+
+  const row = document.createElement('div');
+  row.className   = isOverridden ? 'pq-row pq-override' : 'pq-row';
+  row.dataset.key = item.key;
+  if (isOverridden) row.title = 'Rank override: ' + overrideReason;
+
+  row.innerHTML =
+    `<div class="pq-row-main">` +
+      `<div class="pq-rank">${rank}</div>` +
+      `<div class="pq-row-info">` +
+        `<div class="pq-row-key">${esc(item.key)}</div>` +
+        `<div class="pq-row-title" title="${esc(item.summary)}">${esc(trunc(item.summary, 60))}</div>` +
+        `<div class="pq-row-meta">` +
+          `<span class="pq-unblocks-badge">${uLabel}</span>` +
+          blockedHtml +
+        `</div>` +
+      `</div>` +
+      `<div class="pq-badges">` +
+        pqPriorityIcon(item.rawPriority) +
+        (isNew        ? `<span class="pq-new-badge">✦ New</span>` : '') +
+        (isOverridden ? `<span class="pq-override-badge" title="${esc(overrideReason)}">⬆ Override</span>` : '') +
+        `<span class="pq-type-badge" style="background:${tc.bg};color:${tc.txt};border-color:${tc.bd}">${esc(item.type)}</span>` +
+        `<span class="pq-expand-btn">${exp ? '▲' : '▼'}</span>` +
+      `</div>` +
+    `</div>` +
+    `<div class="pq-detail${exp ? ' open' : ''}">` +
+      `<div class="pq-detail-section">` +
+        `<div class="pq-detail-label">Jira Priority</div>` +
+        `${esc(item.priority || 'Not set')}` +
+      `</div>` +
+      (bkdBy.length ?
+        `<div class="pq-detail-section">` +
+          `<div class="pq-detail-label">Blocked by (${bkdBy.length})</div>` +
+          bkdBy.map(b =>
+            `<div class="pq-blocker-row" onclick="focusNode('${esc(b.key)}')">` +
+              `<span class="pq-blocker-key">${esc(b.key)}</span>` +
+              `<span class="pq-blocker-sum">${esc(trunc(b.summary, 55))}</span>` +
+            `</div>`
+          ).join('') +
+        `</div>` :
+        `<div class="pq-detail-section">` +
+          `<div class="pq-detail-label">Blocked by</div>` +
+          `<span style="font-size:11px;color:#94a3b8">Nothing blocking this item</span>` +
+        `</div>`
+      ) +
+      `<div class="pq-explanation">${esc(pqExplanation(item))}</div>` +
+    `</div>`;
+
+  row.querySelector('.pq-row-main').addEventListener('click', () => {
+    if (pqState.expandedKeys.has(item.key)) {
+      pqState.expandedKeys.delete(item.key);
+      clearHoverDim();
+    } else {
+      pqState.expandedKeys.add(item.key);
+      applyHoverDim(item.key);
+    }
+    pqRender();
+  });
+
+  return row;
+}
+
+function pqRender() {
+  const allItems = computePriorityQueueItems(); // sorted by unblocksCount desc within groups
+  const filtered = allItems.filter(item => {
+    if (!pqState.typeFilter.has(item.type)) return false;
+    if (!pqState.priorityFilter.has(item.rawPriority)) return false;
+    if (pqState.hideDone && PQ_DONE_STATUSES.has(item.status)) return false;
+    return true;
+  });
+
+  const list = document.getElementById('pq-list');
+  list.innerHTML = '';
+
+  // Bucket items into the four exact Jira priority groups
+  const buckets = { Critical: [], High: [], Medium: [], Low: [] };
+  filtered.forEach(item => {
+    const b = buckets[item.rawPriority];
+    if (b) b.push(item); // items with unrecognised priorities are excluded
+  });
+  // Sort overrides to the top of each group; ties keep existing unblocks-count order
+  Object.values(buckets).forEach(arr =>
+    arr.sort((a, b) => (!!state.rankOverrides[b.key]) - (!!state.rankOverrides[a.key]))
+  );
+
+  let anyVisible = false;
+  PQ_GROUPS.forEach(grp => {
+    const items = buckets[grp.key];
+    if (!items.length) return;
+    anyVisible = true;
+
+    const collapsed = pqState.collapsedGroups.has(grp.key);
+
+    const groupEl = document.createElement('div');
+    groupEl.className = 'pq-group';
+
+    const hdr = document.createElement('div');
+    hdr.className = 'pq-group-hdr';
+    hdr.innerHTML =
+      `<span class="pq-group-chev">${collapsed ? '▶' : '▼'}</span>` +
+      `<span class="pq-group-dot" style="background:${grp.dot}"></span>` +
+      `<span class="pq-group-label" style="color:${grp.dot}">${grp.key}</span>` +
+      `<span class="pq-group-count">${items.length} item${items.length !== 1 ? 's' : ''}</span>`;
+    hdr.addEventListener('click', () => {
+      pqState.collapsedGroups.has(grp.key)
+        ? pqState.collapsedGroups.delete(grp.key)
+        : pqState.collapsedGroups.add(grp.key);
+      pqRender();
+    });
+    groupEl.appendChild(hdr);
+
+    if (!collapsed) {
+      const itemsWrap = document.createElement('div');
+      itemsWrap.className = 'pq-group-items';
+      items.forEach((item, idx) => itemsWrap.appendChild(pqBuildRow(item, idx + 1)));
+      groupEl.appendChild(itemsWrap);
+    }
+
+    list.appendChild(groupEl);
+  });
+
+  if (!anyVisible) {
+    list.innerHTML = '<div class="pq-empty">No items match the current filters.</div>';
+  }
+}
+
+// ── Priority Queue event wiring ─────────────────────────────────────────────
+document.getElementById('priority-queue-btn').addEventListener('click', pqOpen);
+document.getElementById('pq-close-btn').addEventListener('click', pqClose);
+document.getElementById('pq-refresh-btn').addEventListener('click', () => { if (pqState.open) pqRender(); });
+document.querySelectorAll('#pq-prio-chips .pq-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    const p = chip.dataset.prio;
+    pqState.priorityFilter.has(p) ? pqState.priorityFilter.delete(p) : pqState.priorityFilter.add(p);
+    chip.classList.toggle('active', pqState.priorityFilter.has(p));
+    pqRender();
+  });
+});
+
+// ── Priority Queue panel resize ─────────────────────────────────────────────
+(function () {
+  const panel  = document.getElementById('pq-panel');
+  const handle = document.getElementById('pq-resize-handle');
+  let startX = 0, startW = 0;
+
+  handle.addEventListener('mousedown', e => {
+    startX = e.clientX;
+    startW = panel.offsetWidth;
+    handle.classList.add('active');
+    document.body.style.cursor     = 'col-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+  document.addEventListener('mousemove', e => {
+    if (!handle.classList.contains('active')) return;
+    // Dragging left widens the panel (panel is on the right edge)
+    const newW = Math.max(360, Math.min(1000, startW - (e.clientX - startX)));
+    panel.style.width = newW + 'px';
+  });
+  document.addEventListener('mouseup', () => {
+    if (!handle.classList.contains('active')) return;
+    handle.classList.remove('active');
+    document.body.style.cursor     = '';
+    document.body.style.userSelect = '';
+  });
+})();
+
+// ── Objective Checker ─────────────────────────────────────────────────────
+
+let objckCompletedData = null; // { items: {key → {key,type,status,summary}}, relatesEdges: [{from,to}] }
+let objckSprintData    = null;
+let objckExpandedKeys  = new Set(); // objective keys whose detail panel is open
+let objckCompletedKeys = new Set(); // populated on each run, read by renderer
+let objckSprintKeys    = new Set();
+let objckLastCanBring  = [];        // stored so expand/collapse can re-render without re-running
+let objckLastComplete  = [];
+
+// Lightweight CSV parser — extracts only the fields the checker needs.
+function parseCheckerCSV(text) {
+  const result = Papa.parse(text, { header: false, skipEmptyLines: false });
+  const rows   = result.data;
+  if (!rows.length) return { items: {}, relatesEdges: [] };
+
+  const hdrs = rows[0];
+  const col  = name => hdrs.indexOf(name);
+  const cols = name => hdrs.reduce((a, h, i) => h === name ? [...a, i] : a, []);
+
+  const C = {
+    key:        col('Issue key'),
+    type:       col('Issue Type'),
+    status:     col('Status'),
+    summary:    col('Summary'),
+    outRelates: cols('Outward issue link (Relates)'),
+    inRelates:  cols('Inward issue link (Relates)'),
+  };
+
+  const items = {}, relatesEdges = [];
+
+  for (let r = 1; r < rows.length; r++) {
+    const row  = rows[r];
+    const key  = String(row[C.key]  || '').trim();
+    const type = String(row[C.type] || '').trim();
+    if (!key || type === 'Objective') continue;
+
+    items[key] = {
+      key,
+      type,
+      status:  String(row[C.status]  || '').trim(),
+      summary: String(row[C.summary] || '').trim(),
+    };
+
+    C.outRelates.forEach(c => { const t = String(row[c] || '').trim(); if (t) relatesEdges.push({ from: key, to: t }); });
+    C.inRelates.forEach(c  => { const t = String(row[c] || '').trim(); if (t) relatesEdges.push({ from: t, to: key }); });
+  }
+
+  return { items, relatesEdges };
+}
+
+function runObjectiveChecker() {
+  const objectiveKeys = new Set(
+    Object.values(state.issues).filter(i => i.type === 'Objective').map(i => i.key)
+  );
+
+  if (!objectiveKeys.size) {
+    objckLastCanBring = []; objckLastComplete = [];
+    renderCheckerResults('No Objectives are present in the current visualizer.');
+    return;
+  }
+
+  // Build objective → member items map from two sources:
+  // 1. The visualizer's current groups (active items)
+  // 2. Relates edges in the uploaded CSVs (captures completed items whose edges were removed from the visualizer)
+  const objMembers = {};
+  objectiveKeys.forEach(ok => { objMembers[ok] = new Set(state.objectiveGroups[ok] || []); });
+
+  [...objckCompletedData.relatesEdges, ...objckSprintData.relatesEdges].forEach(({ from, to }) => {
+    if (objectiveKeys.has(from) && !objectiveKeys.has(to)) {
+      objMembers[from].add(to);
+    } else if (objectiveKeys.has(to) && !objectiveKeys.has(from)) {
+      objMembers[to].add(from);
+    }
+  });
+
+  // Build lookup sets from uploaded CSVs
+  const completedKeys = new Set(
+    Object.values(objckCompletedData.items)
+      .filter(i => PQ_DONE_STATUSES.has(i.status))
+      .map(i => i.key)
+  );
+  const sprintKeys = new Set(Object.keys(objckSprintData.items));
+
+  // Expose key sets to the renderer for per-member status badges
+  objckCompletedKeys = completedKeys;
+  objckSprintKeys    = sprintKeys;
+  objckExpandedKeys.clear();
+
+  const canBringToSprint = [], alreadyComplete = [];
+
+  [...objectiveKeys].sort().forEach(ok => {
+    const members = [...objMembers[ok]];
+    if (!members.length) return;
+    const obj = state.issues[ok];
+    if (!obj) return;
+
+    const doneCount   = members.filter(k => completedKeys.has(k)).length;
+    // Sprint count: in sprint but NOT already in the completed set
+    const sprintCount = members.filter(k => sprintKeys.has(k) && !completedKeys.has(k)).length;
+    const otherCount  = members.length - doneCount - sprintCount;
+
+    if (otherCount > 0) return; // some items uncovered — not ready
+
+    if (sprintCount > 0) {
+      canBringToSprint.push({ obj, total: members.length, doneCount, sprintCount, memberKeys: members });
+    } else {
+      // doneCount === members.length, nothing in sprint
+      alreadyComplete.push({ obj, total: members.length, doneCount, sprintCount: 0 });
+    }
+  });
+
+  objckLastCanBring = canBringToSprint;
+  objckLastComplete = alreadyComplete;
+  renderCheckerResults(null);
+}
+
+function renderCheckerResults(errorMsg) {
+  const el = document.getElementById('objck-results');
+  el.style.display = '';
+
+  if (errorMsg) {
+    el.innerHTML = `<div class="objck-empty">${esc(errorMsg)}</div>`;
+    return;
+  }
+
+  const canBring = objckLastCanBring;
+  const complete = objckLastComplete;
+
+  // Returns a combined summary string for an item key across all data sources
+  function memberSummary(key) {
+    const src = state.issues[key] || objckCompletedData.items[key] || objckSprintData.items[key];
+    return src ? src.summary || '' : '';
+  }
+
+  // Expandable row for "ready to complete" objectives
+  const canBringRow = ({ obj, total, doneCount, sprintCount, memberKeys }) => {
+    const exp = objckExpandedKeys.has(obj.key);
+    let detail = '';
+    if (exp) {
+      const memberRows = memberKeys.map(k => {
+        const sum   = memberSummary(k);
+        const badge = objckCompletedKeys.has(k)
+          ? `<span class="objck-member-badge objck-mb-done">Completed</span>`
+          : `<span class="objck-member-badge objck-mb-sprint">In Sprint</span>`;
+        return `<div class="objck-member-row">` +
+          `<span class="objck-member-key">${esc(k)}</span>` +
+          `<span class="objck-member-sum">${esc(sum)}</span>` +
+          badge +
+        `</div>`;
+      }).join('');
+      detail = `<div class="objck-detail">${memberRows}</div>`;
+    }
+    return `<div class="objck-obj-row">` +
+      `<div class="objck-obj-hdr" data-objkey="${esc(obj.key)}">` +
+        `<span class="objck-obj-chev">${exp ? '▼' : '▶'}</span>` +
+        `<div>` +
+          `<div class="objck-obj-key">${esc(obj.key)}</div>` +
+          `<div class="objck-obj-summary">${esc(obj.summary)}</div>` +
+        `</div>` +
+      `</div>` +
+      `<div class="objck-stats" style="margin-top:6px">` +
+        (doneCount   ? `<span class="objck-stat objck-stat-done">${doneCount} completed</span>`     : '') +
+        (sprintCount ? `<span class="objck-stat objck-stat-sprint">${sprintCount} in sprint</span>` : '') +
+        `<span class="objck-stat objck-stat-total">${total} related total</span>` +
+      `</div>` +
+      detail +
+    `</div>`;
+  };
+
+  // Non-expandable row for "already complete" objectives
+  const completeRow = ({ obj, total, doneCount }) =>
+    `<div class="objck-obj-row">` +
+      `<div class="objck-obj-key">${esc(obj.key)}</div>` +
+      `<div class="objck-obj-summary">${esc(obj.summary)}</div>` +
+      `<div class="objck-stats" style="margin-top:6px">` +
+        `<span class="objck-stat objck-stat-done">${doneCount} completed</span>` +
+        `<span class="objck-stat objck-stat-total">${total} related total</span>` +
+      `</div>` +
+    `</div>`;
+
+  let html = '';
+  if (canBring.length) {
+    html += `<div class="objck-section-hdr">Ready to complete this sprint — ${canBring.length} objective${canBring.length !== 1 ? 's' : ''}</div>`;
+    html += canBring.map(canBringRow).join('');
+  }
+  if (complete.length) {
+    html += `<div class="objck-section-hdr" style="margin-top:${canBring.length ? '20px' : '0'}">Already complete — ${complete.length} objective${complete.length !== 1 ? 's' : ''}</div>`;
+    html += complete.map(completeRow).join('');
+  }
+  if (!canBring.length && !complete.length) {
+    html = '<div class="objck-empty">No objectives are fully covered by the uploaded CSVs.<br>Some related work items may not appear in either upload.</div>';
+  }
+
+  el.innerHTML = html;
+}
+
+function openCheckerModal() {
+  objckCompletedData = null;
+  objckSprintData    = null;
+  ['objck-completed-zone', 'objck-sprint-zone'].forEach(id =>
+    document.getElementById(id).classList.remove('loaded', 'drag-over')
+  );
+  document.getElementById('objck-completed-file').textContent = '';
+  document.getElementById('objck-sprint-file').textContent    = '';
+  document.getElementById('objck-run-btn').disabled           = true;
+  objckExpandedKeys.clear();
+  objckLastCanBring = [];
+  objckLastComplete = [];
+  const res = document.getElementById('objck-results');
+  res.style.display = 'none';
+  res.innerHTML     = '';
+  document.getElementById('objck-modal').style.display = 'flex';
+}
+
+function closeCheckerModal() {
+  document.getElementById('objck-modal').style.display = 'none';
+}
+
+function loadCheckerFile(file, which) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = parseCheckerCSV(e.target.result);
+      const zoneId    = which === 'completed' ? 'objck-completed-zone'  : 'objck-sprint-zone';
+      const fileNameId = which === 'completed' ? 'objck-completed-file' : 'objck-sprint-file';
+      if (which === 'completed') objckCompletedData = data;
+      else                       objckSprintData    = data;
+      document.getElementById(zoneId).classList.add('loaded');
+      document.getElementById(fileNameId).textContent = file.name;
+      document.getElementById('objck-run-btn').disabled = !(objckCompletedData && objckSprintData);
+    } catch (err) {
+      alert('Could not parse CSV: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+// Wire upload zones (click + drag-and-drop)
+['completed', 'sprint'].forEach(which => {
+  const zoneId  = `objck-${which}-zone`;
+  const inputId = `objck-${which}-input`;
+  const zone    = document.getElementById(zoneId);
+  const input   = document.getElementById(inputId);
+
+  zone.addEventListener('click',     ()  => input.click());
+  zone.addEventListener('dragover',  e   => { e.preventDefault(); zone.classList.add('drag-over'); });
+  zone.addEventListener('dragleave', ()  => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop',      e   => {
+    e.preventDefault();
+    zone.classList.remove('drag-over');
+    loadCheckerFile(e.dataTransfer.files[0], which);
+  });
+  input.addEventListener('change', e => {
+    loadCheckerFile(e.target.files[0], which);
+    e.target.value = '';
+  });
+});
+
+// Expand / collapse "ready to complete" objective rows
+document.getElementById('objck-results').addEventListener('click', e => {
+  const hdr = e.target.closest('.objck-obj-hdr[data-objkey]');
+  if (!hdr) return;
+  const key = hdr.dataset.objkey;
+  if (objckExpandedKeys.has(key)) objckExpandedKeys.delete(key);
+  else objckExpandedKeys.add(key);
+  renderCheckerResults(null);
+});
+
+document.getElementById('obj-checker-btn').addEventListener('click', openCheckerModal);
+document.getElementById('objck-close-btn').addEventListener('click', closeCheckerModal);
+document.getElementById('objck-run-btn').addEventListener('click', runObjectiveChecker);
+document.getElementById('objck-modal').addEventListener('click', e => {
+  if (e.target === document.getElementById('objck-modal')) closeCheckerModal();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCheckerModal(); });
+
+// ── Rank Override ─────────────────────────────────────────────────────────
+
+function showOverrideDialog(key) {
+  const issue = state.issues[key];
+  if (!issue) return;
+  const dlg = document.getElementById('override-dialog');
+  document.getElementById('override-issue-label').textContent = `${key}: ${trunc(issue.summary, 45)}`;
+  const ta = document.getElementById('override-reason');
+  ta.value = state.rankOverrides[key] ? state.rankOverrides[key].reason : '';
+  ta.classList.remove('error');
+  dlg.style.display = 'flex';
+  setTimeout(() => ta.focus(), 0);
+
+  document.getElementById('override-confirm').onclick = () => {
+    const reason = ta.value.trim();
+    if (!reason) { ta.classList.add('error'); return; }
+    applyRankOverride(key, reason);
+    dlg.style.display = 'none';
+  };
+  document.getElementById('override-cancel').onclick = () => { dlg.style.display = 'none'; };
+}
+
+function applyRankOverride(key, reason) {
+  state.rankOverrides[key] = { reason };
+  const issue = state.issues[key];
+  if (issue && visNodes) visNodes.update([makeVisNode(issue)]);
+  if (pqState.open) pqRender();
+  scheduleAutoSave();
+}
+
+function removeRankOverride(key) {
+  delete state.rankOverrides[key];
+  const issue = state.issues[key];
+  if (issue && visNodes) visNodes.update([makeVisNode(issue)]);
+  if (pqState.open) pqRender();
+  scheduleAutoSave();
+}
+
+// Close override dialog on Escape or backdrop click
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') document.getElementById('override-dialog').style.display = 'none';
+});
+document.getElementById('override-dialog').addEventListener('click', e => {
+  if (e.target === document.getElementById('override-dialog'))
+    document.getElementById('override-dialog').style.display = 'none';
+});
+// Ctrl+Enter confirms the dialog
+document.getElementById('override-reason').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey))
+    document.getElementById('override-confirm').click();
+});
+
+// PQ right-click (event delegation)
+document.getElementById('pq-list').addEventListener('contextmenu', e => {
+  const row = e.target.closest('.pq-row');
+  if (!row) return;
+  e.preventDefault();
+  const key = row.dataset.key;
+  if (!state.issues[key]) return;
+  showCtxMenu(e.clientX, e.clientY, [
+    { label: key },
+    { sep: true },
+    state.rankOverrides[key]
+      ? { label: '↩  Remove rank override', action: () => removeRankOverride(key) }
+      : { label: '⬆  Override rank…',       action: () => showOverrideDialog(key) },
+  ]);
+});
+
+// ── Zoom buttons ──────────────────────────────────────────────────────────
+document.getElementById('zoom-in-btn').addEventListener('click', () => {
+  if (!network) return;
+  network.moveTo({ scale: Math.min(network.getScale() * 1.3, 5), animation: { duration: 200, easingFunction: 'easeInOutQuad' } });
+});
+document.getElementById('zoom-out-btn').addEventListener('click', () => {
+  if (!network) return;
+  network.moveTo({ scale: Math.max(network.getScale() / 1.3, 0.05), animation: { duration: 200, easingFunction: 'easeInOutQuad' } });
+});
+
+// ── Custom pan ─────────────────────────────────────────────────────────────
+// vis.js dragView is disabled (dragView: false). We implement our own pan so
+// that mouseup is always captured at the document level — preventing the
+// "sticky drag" bug where releasing the mouse outside the canvas would leave
+// panning active.
+let _pan = null;
+const _graphEl = document.getElementById('graph');
+
+_graphEl.addEventListener('mousedown', e => {
+  if (e.button !== 0 || !network) return;
+  // Only pan when clicking empty canvas space, not a node
+  if (network.getNodeAt({ x: e.offsetX, y: e.offsetY }) !== undefined) return;
+  _pan = {
+    startClient: { x: e.clientX, y: e.clientY },
+    startView:   network.getViewPosition(),
+    scale:       network.getScale(),
+  };
+  _graphEl.parentElement.style.cursor = 'grabbing';
+});
+
+document.addEventListener('mousemove', e => {
+  if (!_pan || !network) return;
+  const dx = (e.clientX - _pan.startClient.x) / _pan.scale;
+  const dy = (e.clientY - _pan.startClient.y) / _pan.scale;
+  network.moveTo({
+    position: { x: _pan.startView.x - dx, y: _pan.startView.y - dy },
+    animation: false,
+  });
+});
+
+document.addEventListener('mouseup', () => {
+  if (!_pan) return;
+  _pan = null;
+  _graphEl.parentElement.style.cursor = '';
+});
+
+// ── Utilities ──────────────────────────────────────────────────────────────
+function trunc(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
+function esc(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// ── Auto-restore on page load ─────────────────────────────────────────────
+// Priority: linked save file (survives cache clears) → localStorage CSV fallback.
+// The stabilizationIterationsDone handler applies saved edges/positions/overrides
+// on top of whichever CSV source loads first.
+(async function tryAutoRestore() {
+  const fsLoaded = await tryFsRestore().catch(() => false);
+  if (!fsLoaded) {
+    // No file linked or permission pending — fall back to localStorage
+    try {
+      const savedCsv = localStorage.getItem(CSV_KEY);
+      if (savedCsv) processCSVText(savedCsv, { silent: true });
+    } catch (e) {
+      localStorage.removeItem(CSV_KEY);
+    }
+  }
+  updateFsUI();
+})();
+</script>
+</body>
+</html>
